@@ -1,0 +1,63 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# ---- Virtual environments ----
+venv/
+.venv/
+env/
+ENV/
+.virtualenv/
+
+# ---- Credentials / secrets ----
+.env
+.env.*
+!.env.example
+kaggle.json
+*.pem
+*.key
+credentials.json
+service-account*.json
+secrets.*
+
+# ---- Notebooks ----
+.ipynb_checkpoints/
+*.ipynb_checkpoints
+
+# ---- Training data (too large for GitHub) ----
+datasets/
+
+# ---- Training artifacts (large) ----
+outputs/
+runs/
+wandb/
+*.cache
+labels.cache
+
+# ---- Model weights ----
+# models/best.pt is intentionally COMMITTED - it is ~6MB and required at runtime.
+# Everything else in models/ is ignored, and stray checkpoints are excluded.
+models/*
+!models/best.pt
+yolov8*.pt
+last.pt
+epoch*.pt
+
+# ---- OS / editor ----
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.swp
+
+# ---- Logs ----
+*.log
+logs/
