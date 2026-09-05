@@ -19,10 +19,73 @@ jobs:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
+          envs: DATABASE_URL
           script: |
+            set -euo pipefail
+
             cd ~/ml_module
             git pull origin main
+
             source venv/bin/activate
-            pip install -r requirements.txt
+
+            # requirements.txt asks for opencv-python-headless, but the original
+            # deploy installed opencv-python. Both provide cv2 and having both
+            # installed leaves a broken import, so drop the desktop build first.
+            pip uninstall -y opencv-python || true
+
+            # --no-cache-dir: the t2.micro has limited disk, and a cached torch
+            # wheel is large enough to matter.
+            pip install --no-cache-dir -r requirements.txt
+
+            # The Neon connection string is held in a GitHub secret and written
+            # here, never committed. 600 because it carries the DB password;
+            # systemd reads it as root, and pydantic-settings picks the same file
+            # up as .env for anyone running uvicorn by hand.
+            umask 077
+            printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > ~/ml_module/.env
+
+            # Schema changes ship with the code. Runs before the restart so the
+            # new build never starts against an older schema.
+            alembic upgrade head
+
+            # The unit file is written on every deploy rather than configured by
+            # hand on the box. The entrypoint moved from api.main to app.main
+            # once already, and a hand-edited unit silently keeps pointing at the
+            # old one until the next restart - which is when it takes the API
+            # down. Keeping it here means the running command matches the repo.
+            sudo tee /etc/systemd/system/anpr-api.service > /dev/null <<UNIT
+            [Unit]
+            Description=ANPR ML API (uvicorn)
+            After=network.target
+
+            [Service]
+            User=$USER
+            WorkingDirectory=$HOME/ml_module
+            EnvironmentFile=$HOME/ml_module/.env
+            ExecStart=$HOME/ml_module/venv/bin/uvicorn app.main:app --host 0.0.0.0 --port 8000
+            Restart=always
+            RestartSec=5
+
+            [Install]
+            WantedBy=multi-user.target
+            UNIT
+
+            sudo systemctl daemon-reload
+            sudo systemctl enable anpr-api
             sudo systemctl restart anpr-api
+
+            # Startup loads YOLO, EasyOCR and the Re-ID model, so the port is not
+            # ready immediately. Fail the deploy if it never comes up, rather
+            # than reporting success over a service that is restart-looping.
+            echo "Waiting for the API to come up..."
+            if ! curl -fsS --retry 30 --retry-delay 5 --retry-connrefused \
+                 http://127.0.0.1:8000/health; then
+              echo "Health check failed. Recent logs:"
+              sudo journalctl -u anpr-api -n 50 --no-pager
+              exit 1
+            fi
+
+            echo
             echo "Deployment complete!"
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
