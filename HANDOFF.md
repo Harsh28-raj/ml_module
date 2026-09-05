@@ -21,8 +21,8 @@ curl http://127.0.0.1:8001/health
 curl -X POST "http://127.0.0.1:8001/ml/process-frame?camera_id=CAM_01" -F "file=@plate.jpg"
 
 # live (AWS EC2 — see Deployment below; note the port is 8000, not 8001)
-curl http://15.252.157.162:8000/health
-curl -X POST "http://15.252.157.162:8000/ml/process-frame?camera_id=CAM_01" -F "file=@plate.jpg"
+curl http://15.252.117.157:8000/health
+curl -X POST "http://15.252.117.157:8000/ml/process-frame?camera_id=CAM_01" -F "file=@plate.jpg"
 ```
 
 ---
@@ -33,7 +33,7 @@ A live instance is running and reachable now.
 
 | | |
 |---|---|
-| **Live API URL** | `http://15.252.157.162:8000` |
+| **Live API URL** | `http://15.252.117.157:8000` (Elastic IP — stable across stop/start) |
 | Hosting | AWS EC2 — t2.micro, Ubuntu 22.04, `ap-south-1` (Mumbai) |
 | Process manager | systemd unit `anpr-api.service` |
 | Port | `8000` (the local dev instructions above use `8001`) |
@@ -57,9 +57,9 @@ sudo journalctl -u anpr-api -f
   domain name is required either way, since certificates are not issued for bare IPs.
 - **The instance must stay running.** This is a single long-lived EC2 instance, not a
   serverless or auto-scaling setup. If it is stopped, the API is unreachable — there
-  is nothing to cold-start it back up. Stopping and restarting the instance also
-  changes the public IP unless an Elastic IP is attached, which would invalidate the
-  URL above.
+  is nothing to cold-start it back up. The address itself is stable — an Elastic IP
+  is associated with the instance, so the URL survives a stop/start; only
+  availability depends on the instance being up.
 - Single instance, single process — there is no redundancy and no horizontal scaling.
   See section 6 for the per-request latency this implies.
 
@@ -280,6 +280,7 @@ OCR dominates. **This is not viable for live frame processing.** A GPU is the si
 | 9 | `requirements.txt` unpinned | Low | No version constraints; consider pinning before deploy |
 | 10 | `0.5` threshold tuned on 45 images | Low | Reasonable default, not a validated constant |
 | 11 | 1 GB RAM on the t2.micro host | **Medium** | Enough, but not comfortable. Startup succeeded with no OOM, unlike the earlier attempt on a 512 MB host; headroom was not measured. Torch + EasyOCR dominate the footprint, so a second worker or heavy concurrency is the likely OOM trigger |
+| 12 | No HTTPS — API served over plain HTTP | **High** if the frontend is HTTPS, otherwise Low | A browser on an HTTPS page blocks plain-HTTP calls as mixed content; requests fail in the console without ever reaching the server, so this is a hard blocker for an HTTPS frontend. Standard fix is Nginx as a TLS reverse proxy in front of uvicorn with a free Let's Encrypt certificate (`certbot`). **This requires a domain name** — Let's Encrypt does not issue certificates for bare IP addresses |
 
 ---
 
