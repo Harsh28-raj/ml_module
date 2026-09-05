@@ -1,32 +1,24 @@
-# ANPR ML Module - deployment requirements
-#
-# torch is pulled from PyTorch's CPU-only index. Without this, pip installs the
-# default CUDA build on Linux, which drags in ~2GB of nvidia-* packages that are
-# useless on Render (no GPU) and will likely exceed the build disk limit.
 --extra-index-url https://download.pytorch.org/whl/cpu
 
-# ---- Web framework ----
 fastapi==0.139.2
 uvicorn[standard]==0.51.0
 python-multipart==0.0.32
+pydantic-settings
+sqlalchemy[asyncio]
+alembic
+asyncpg
+pgvector
+redis
+websockets
 
-# ---- Detection + OCR ----
 ultralytics==8.4.137
 easyocr==1.7.2
-
-# opencv-python-headless, NOT opencv-python: the headless build omits the GUI
-# libraries (libGL etc.) that are absent on a server and would fail at import.
 opencv-python-headless==5.0.0.93
-
-# ---- Supporting libraries ----
-# numpy 2.5.x requires Python >=3.12; 2.4.6 is the newest that supports 3.11.
 numpy==2.4.6
 pillow==12.3.0
 PyYAML==6.0.3
+scipy
+python-dateutil
 
-# ---- Torch: deliberately not pinned ----
-# ultralytics and easyocr both constrain torch, and the wheels available for a
-# given Python version differ between environments. Leaving these unpinned lets
-# pip resolve a compatible CPU build rather than failing on an exact version.
 torch
 torchvision
