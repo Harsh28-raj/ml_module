@@ -16,9 +16,52 @@ uvicorn api.main:app --port 8001
 First start takes ~15s: the detector and the EasyOCR reader are both warmed up front so the first request does not pay the load cost. EasyOCR also downloads its models on the first ever run.
 
 ```bash
+# local
 curl http://127.0.0.1:8001/health
 curl -X POST "http://127.0.0.1:8001/ml/process-frame?camera_id=CAM_01" -F "file=@plate.jpg"
+
+# live (AWS EC2 — see Deployment below; note the port is 8000, not 8001)
+curl http://15.252.157.162:8000/health
+curl -X POST "http://15.252.157.162:8000/ml/process-frame?camera_id=CAM_01" -F "file=@plate.jpg"
 ```
+
+---
+
+## Deployment
+
+A live instance is running and reachable now.
+
+| | |
+|---|---|
+| **Live API URL** | `http://15.252.157.162:8000` |
+| Hosting | AWS EC2 — t2.micro, Ubuntu 22.04, `ap-south-1` (Mumbai) |
+| Process manager | systemd unit `anpr-api.service` |
+| Port | `8000` (the local dev instructions above use `8001`) |
+
+The service is enabled under systemd, so it restarts automatically if the process
+crashes and comes back up on instance reboot. No manual start is needed after a
+reboot.
+
+```bash
+# on the instance
+sudo systemctl status anpr-api
+sudo journalctl -u anpr-api -f
+```
+
+### Limitations of this deployment
+
+- **HTTP only — no TLS.** The API is served over plain `http://`. If the frontend is
+  served over HTTPS, browsers will block these calls as mixed content and the
+  requests will fail silently in the console. Fixing this needs a certificate and a
+  TLS terminator (a reverse proxy, or a load balancer) in front of the service — a
+  domain name is required either way, since certificates are not issued for bare IPs.
+- **The instance must stay running.** This is a single long-lived EC2 instance, not a
+  serverless or auto-scaling setup. If it is stopped, the API is unreachable — there
+  is nothing to cold-start it back up. Stopping and restarting the instance also
+  changes the public IP unless an Elastic IP is attached, which would invalidate the
+  URL above.
+- Single instance, single process — there is no redundancy and no horizontal scaling.
+  See section 6 for the per-request latency this implies.
 
 ---
 
@@ -236,6 +279,7 @@ OCR dominates. **This is not viable for live frame processing.** A GPU is the si
 | 8 | `IND` strip is literal | Low | Misses when OCR reads the `D` as `O`, e.g. `INODL7CF8240` |
 | 9 | `requirements.txt` unpinned | Low | No version constraints; consider pinning before deploy |
 | 10 | `0.5` threshold tuned on 45 images | Low | Reasonable default, not a validated constant |
+| 11 | 1 GB RAM on the t2.micro host | **Medium** | Enough, but not comfortable. Startup succeeded with no OOM, unlike the earlier attempt on a 512 MB host; headroom was not measured. Torch + EasyOCR dominate the footprint, so a second worker or heavy concurrency is the likely OOM trigger |
 
 ---
 
