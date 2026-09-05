@@ -9,6 +9,10 @@ jobs:
   deploy:
     runs-on: ubuntu-latest
 
+    # Read-only checkout token, handed to the instance for the git pull below.
+    permissions:
+      contents: read
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -19,12 +23,19 @@ jobs:
           host: ${{ secrets.EC2_HOST }}
           username: ${{ secrets.EC2_USER }}
           key: ${{ secrets.EC2_SSH_KEY }}
-          envs: DATABASE_URL
+          envs: DATABASE_URL,GH_TOKEN,GH_REPO
           script: |
             set -euo pipefail
 
             cd ~/ml_module
-            git pull origin main
+
+            # The repository is private and the clone on this instance uses
+            # HTTPS with no stored credentials, so a plain `git pull` fails with
+            # "could not read Username" - ssh here is non-interactive and cannot
+            # prompt. The workflow's own token is passed in instead: it is
+            # scoped to this repository and expires when the job ends, so no
+            # long-lived credential is left on the box.
+            git pull "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" main
 
             source venv/bin/activate
 
@@ -89,3 +100,5 @@ jobs:
             echo "Deployment complete!"
         env:
           DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
