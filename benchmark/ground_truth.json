@@ -1,0 +1,220 @@
+{
+ "_comment": "Hand-transcribed ground truth for the real-photo OCR benchmark. Plate text is read by eye from the image; it is not an authoritative label set and carries human reading error.",
+ "sampling": {
+  "source_dir": "datasets/yolo_ready/test/images",
+  "population": "real photo crops in the test split (117 of 1164; the rest are synthetic renders)",
+  "population_filter": "filename matches \\.jpg_\\d+_\\d+_\\d+_\\d+_\\d+\\.png$",
+  "n": 50,
+  "seed": 7,
+  "method": "random.Random(7).sample(sorted(paths), 50)"
+ },
+ "scored": 45,
+ "excluded": 5,
+ "images": [
+  {
+   "file": "sec_Hyundai-Santro-Xing-526618d.jpg_0026_0625_0373_0094_0042.png",
+   "plate": null,
+   "excluded": "warped script face - not standard plate lettering"
+  },
+  {
+   "file": "sec_Honda-City-529579e.jpg_0000_0316_0276_0189_0064.png",
+   "plate": "KA19MA4178"
+  },
+  {
+   "file": "sec_Hyundai-Verna-530303c.jpg_0000_0355_0286_0178_0054.png",
+   "plate": "PB10CE5758"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-SX4-527518f.jpg_0000_0041_0203_0096_0048.png",
+   "plate": null,
+   "excluded": "blank plate - no characters present"
+  },
+  {
+   "file": "sec_Chevrolet-Cruze-522196h.jpg_0000_0242_0509_0328_0070.png",
+   "plate": "MH04EF8726"
+  },
+  {
+   "file": "sec_Fiat-Grande-Punto-525629c.jpg_0000_0293_0434_0216_0057.png",
+   "plate": "WB06C9682"
+  },
+  {
+   "file": "sec_Toyota-Etios-Liva-521420d.jpg_0000_0562_0341_0086_0054.png",
+   "plate": null,
+   "excluded": "too blurry; plate also clipped by the crop's right edge"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-521607c.jpg_0000_0260_0364_0213_0059.png",
+   "plate": "MH04EX7330"
+  },
+  {
+   "file": "sec_Ford-Fiesta-527953c.jpg_0001_0210_0331_0242_0056.png",
+   "plate": "DL4CAF1102"
+  },
+  {
+   "file": "sec_Hyundai-Verna-522812c.jpg_0347_0084_0212_0217_0065.png",
+   "plate": "MH06AN3997"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-Dzire-514295c.jpg_0355_0102_0179_0138_0053.png",
+   "plate": "DL2CAN7860"
+  },
+  {
+   "file": "sec_Chevrolet-Cruze-528533b.jpg_0000_0033_0358_0100_0090.png",
+   "plate": null,
+   "excluded": "too blurry to resolve at 100x90"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Ritz-513525c.jpg_0357_0149_0184_0128_0030.png",
+   "plate": "DL9CAC4888"
+  },
+  {
+   "file": "sec_Hyundai-i10-519706d.jpg_0021_0525_0486_0188_0073.png",
+   "plate": "DL2CAE5200"
+  },
+  {
+   "file": "sec_Chevrolet-Beat-530367c.jpg_0015_0282_0426_0274_0041.png",
+   "plate": "BQ3406"
+  },
+  {
+   "file": "sec_Ford-Fiesta--2006-2011--519819b.jpg_0350_0198_0340_0164_0041.png",
+   "plate": "MH14AV5091"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Alto-515313d.jpg_0000_0413_0388_0171_0090.png",
+   "plate": "TN49AK9101"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-A-Star-515301d.jpg_0343_0025_0375_0155_0036.png",
+   "plate": "TN22CZ4300"
+  },
+  {
+   "file": "sec_Chevrolet-Optra-522225c.jpg_0000_0295_0308_0214_0078.png",
+   "plate": "MH12DY3934"
+  },
+  {
+   "file": "sec_Hyundai-i10-525170c.jpg_0000_0318_0457_0123_0040.png",
+   "plate": "KA04"
+  },
+  {
+   "file": "sec_Toyota-Corolla-522862c.jpg_0000_0309_0307_0192_0061.png",
+   "plate": "MH06AN7132"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-524509c.jpg_0007_0378_0532_0204_0068.png",
+   "plate": "MH14DT9633"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-A-Star-520842b.jpg_0000_0297_0467_0222_0052.png",
+   "plate": "MH02BM1873"
+  },
+  {
+   "file": "sec_Toyota-Innova-527241b.jpg_0345_0146_0450_0166_0039.png",
+   "plate": "MH12FP8714"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-529298c.jpg_0000_0284_0446_0247_0072.png",
+   "plate": "WB06C3031"
+  },
+  {
+   "file": "sec_Honda-Brio-515778d.jpg_0000_0169_0267_0128_0039.png",
+   "plate": "AP11AM6316"
+  },
+  {
+   "file": "sec_Hyundai-i10-523922b.jpg_0358_0218_0528_0256_0062.png",
+   "plate": "DL2CAE9643"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-Dzire-529774c.jpg_0000_0279_0310_0214_0055.png",
+   "plate": "DL13C1679"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Wagon-R-523838h.jpg_0358_0225_0315_0191_0056.png",
+   "plate": "MH43V6517"
+  },
+  {
+   "file": "sec_Toyota-Innova-519620c.jpg_0006_0356_0372_0258_0098.png",
+   "plate": "MH04CZ2827"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Zen-525294c.jpg_0000_0274_0318_0199_0046.png",
+   "plate": "MH04BY6575"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-529820c.jpg_0000_0248_0414_0249_0067.png",
+   "plate": "TN129637"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Wagon-R-521375c.jpg_0000_0299_0337_0226_0053.png",
+   "plate": "AP10AP1498"
+  },
+  {
+   "file": "sec_Volkswagen-Polo-523431c.jpg_0000_0319_0448_0202_0060.png",
+   "plate": "DL3CBV0993"
+  },
+  {
+   "file": "sec_Toyota-Innova-529384c.jpg_0000_0311_0359_0189_0050.png",
+   "plate": "TN23AM1200"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Wagon-R-523906c.jpg_0354_0212_0378_0223_0055.png",
+   "plate": "DL9CQ3031"
+  },
+  {
+   "file": "sec_Chevrolet-Cruze-522196c.jpg_0359_0333_0377_0219_0055.png",
+   "plate": "MH04EF8726"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-529199c.jpg_0000_0285_0460_0262_0072.png",
+   "plate": "AP13P8058"
+  },
+  {
+   "file": "sec_Honda-City-527341c.jpg_0356_0238_0346_0251_0055.png",
+   "plate": "DL7CF8240"
+  },
+  {
+   "file": "sec_Hyundai-i20-530379c.jpg_0001_0299_0480_0216_0050.png",
+   "plate": "TN10AF1638"
+  },
+  {
+   "file": "sec_Tata-Indica-Vista-513917d.jpg_0355_0144_0290_0143_0040.png",
+   "plate": "AP21AB4688"
+  },
+  {
+   "file": "sec_Honda-City-528530c.jpg_0354_0082_0335_0186_0055.png",
+   "plate": "MH13AZ8679"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-522209d.jpg_0022_0627_0347_0112_0040.png",
+   "plate": "MH02BP2897"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Wagon-R-527279b.jpg_0000_0094_0470_0136_0066.png",
+   "plate": "MH15CM5787"
+  },
+  {
+   "file": "sec_Hyundai-Santro-Xing-519773b.jpg_0345_0161_0362_0121_0036.png",
+   "plate": null,
+   "excluded": "too blurry to resolve the series letters"
+  },
+  {
+   "file": "sec_Maruti-Suzuki-Swift-Dzire-528074c.jpg_0357_0351_0286_0183_0048.png",
+   "plate": "MH12FK6915"
+  },
+  {
+   "file": "sec_Honda-Civic-526319c.jpg_0000_0334_0313_0218_0077.png",
+   "plate": "HR26AK9672"
+  },
+  {
+   "file": "sec_Ford-Figo-519627c.jpg_0000_0165_0229_0136_0048.png",
+   "plate": "DL12CB1619"
+  },
+  {
+   "file": "sec_Hyundai-Accent-523774c.jpg_0002_0337_0376_0166_0070.png",
+   "plate": "HR26BH9054"
+  },
+  {
+   "file": "sec_Hyundai-Verna-525323c.jpg_0002_0335_0322_0260_0076.png",
+   "plate": "MH01AL5289"
+  }
+ ]
+}
