@@ -55,6 +55,10 @@ jobs:
             umask 077
             printf 'DATABASE_URL=%s\n' "$DATABASE_URL" > ~/ml_module/.env
 
+            # Clean up __pycache__ so deleted migrations don't persist as .pyc files
+            find alembic/versions -name "*.pyc" -delete || true
+            rm -rf alembic/versions/__pycache__ || true
+
             # Schema changes ship with the code. Runs before the restart so the
             # new build never starts against an older schema.
             alembic upgrade head
