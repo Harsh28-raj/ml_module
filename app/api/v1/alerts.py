@@ -9,10 +9,25 @@ from app.core.auth import require_role
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["alerts"])
 
+def format_alert(a):
+    if not a: return None
+    return {
+        "id": a.id,
+        "vehicle_id": a.vehicle_id,
+        "camera_id": a.camera_id,
+        "type": a.type,
+        "severity": a.severity,
+        "message": a.message,
+        "metadata_json": a.metadata_json,
+        "source": a.source,
+        "created_at": a.created_at,
+        "resolved_at": a.resolved_at
+    }
+
 @router.get("")
 async def list_alerts(skip: int = 0, limit: int = 50, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Alert).order_by(Alert.created_at.desc()).offset(skip).limit(limit))
-    return result.scalars().all()
+    return [format_alert(a) for a in result.scalars().all()]
 
 @router.get("/{alert_id}")
 async def get_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
@@ -20,7 +35,7 @@ async def get_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
     alert = result.scalar_one_or_none()
     if not alert:
         raise HTTPException(status_code=404, detail="Alert not found")
-    return alert
+    return format_alert(alert)
 
 @router.patch("/{alert_id}/resolve", dependencies=[Depends(require_role(["ADMIN", "OPERATOR"]))])
 async def resolve_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
@@ -30,9 +45,9 @@ async def resolve_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Alert not found")
         
     if alert.resolved_at:
-        return {"status": "already_resolved", "alert": alert}
+        return {"status": "already_resolved", "alert": format_alert(alert)}
         
     alert.resolved_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(alert)
-    return {"status": "resolved", "alert": alert}
+    return {"status": "resolved", "alert": format_alert(alert)}
