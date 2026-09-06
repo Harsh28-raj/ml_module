@@ -6,20 +6,7 @@ import enum
 
 from app.database.database import Base
 
-class UserRole(str, enum.Enum):
-    ADMIN = "ADMIN"
-    OPERATOR = "OPERATOR"
-    ANALYST = "ANALYST"
-    VIEWER = "VIEWER"
 
-class User(Base):
-    __tablename__ = "users"
-    id = Column(String, primary_key=True)
-    email = Column(String, unique=True, index=True)
-    password_hash = Column(String)
-    role = Column(String, default=UserRole.VIEWER.value)
-    created_at = Column(DateTime(timezone=True), server_default=func.now())
-    updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 
 class Camera(Base):
     __tablename__ = "cameras"
@@ -125,12 +112,4 @@ class Alert(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
     
-class AuditLog(Base):
-    __tablename__ = "audit_logs"
-    id = Column(String, primary_key=True)
-    user_id = Column(String)
-    action = Column(String)
-    resource = Column(String)
-    resource_id = Column(String)
-    metadata_json = Column(JSON, nullable=True)
-    timestamp = Column(DateTime(timezone=True), server_default=func.now())
+

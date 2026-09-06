@@ -45,30 +45,34 @@ async def run_demo():
         print(f"Processing frame from {cam}...")
         result = pipeline.process_frame(cam, f"frame_{cam}_1", frame)
         
+    from app.database.database import async_session_maker
+
+    async with async_session_maker() as session:
         # 3. Process detections via identity, trajectory, analytics
         for track in result.get("tracks", []):
             track["camera_id"] = cam
             track["timestamp"] = result.get("timestamp")
             
             # Identity Engine
-            vehicle_id, decision = await identity_engine.process_detection(track)
+            vehicle_id, decision = await identity_engine.process_detection(session, track)
             print(f"  -> Identity Decision: {decision} | Vehicle ID: {vehicle_id}")
             
             # Trajectory Engine
-            transition = await trajectory_engine.update_trajectory(vehicle_id, track)
+            transition = await trajectory_engine.update_trajectory(session, vehicle_id, track)
             if transition:
                 print(f"  -> Transition detected: {transition}")
                 
             # Analytics
-            analytics_engine.record_detection(track)
+            await analytics_engine.record_detection(session, track)
             
-    # Print Analytics Summary
-    summary = analytics_engine.get_summary()
-    print("\nAnalytics Summary:")
-    print(f"Total Vehicles Processed: {summary['total_vehicles']}")
-    for cam, count in summary['cameras'].items():
-        print(f"{cam}: {count} vehicles | Density: {analytics_engine.get_traffic_density(cam)}")
-        
+        # Print Analytics Summary
+        summary = await analytics_engine.get_summary(session)
+        print("\nAnalytics Summary:")
+        print(f"Total Vehicles Processed: {summary['total_vehicles']}")
+        for cam_id, count in summary['cameras'].items():
+            density = await analytics_engine.get_traffic_density(session, cam_id)
+            print(f"{cam_id}: {count} vehicles | Density: {density}")
+            
     print("\nDemo completed.")
 
 if __name__ == "__main__":

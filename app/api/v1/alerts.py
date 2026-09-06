@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 
 from app.database.database import get_db
 from app.database.models import Alert
-from app.core.auth import require_role
+
 
 router = APIRouter(prefix="/api/v1/alerts", tags=["alerts"])
 
@@ -37,7 +37,7 @@ async def get_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
         raise HTTPException(status_code=404, detail="Alert not found")
     return format_alert(alert)
 
-@router.patch("/{alert_id}/resolve", dependencies=[Depends(require_role(["ADMIN", "OPERATOR"]))])
+@router.patch("/{alert_id}/resolve")
 async def resolve_alert(alert_id: str, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Alert).where(Alert.id == alert_id))
     alert = result.scalar_one_or_none()

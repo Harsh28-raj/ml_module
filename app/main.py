@@ -10,7 +10,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.ml.pipeline import MLPipeline
 from app.core.event_bus import event_bus
-from app.api.v1 import analytics, websocket_router, auth, cameras, vehicles, alerts
+from app.api.v1 import analytics, websocket_router, cameras, vehicles, alerts
 from app.services.identity import identity_engine
 from app.services.trajectory import trajectory_engine
 from app.services.analytics import analytics_engine
@@ -124,7 +124,7 @@ app.add_middleware(
 
 app.include_router(analytics.router)
 app.include_router(websocket_router.router)
-app.include_router(auth.router)
+
 app.include_router(cameras.router)
 app.include_router(vehicles.router)
 app.include_router(alerts.router)

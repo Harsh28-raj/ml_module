@@ -14,6 +14,8 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://postgres:postgres@localhost:5432/anpr"
     )
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
+    UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
     
     # ML Config
     DEVICE: str = os.getenv("DEVICE", "auto")
