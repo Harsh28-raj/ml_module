@@ -22,6 +22,15 @@ class Settings(BaseSettings):
     TRACKING_ENABLED: bool = os.getenv("TRACKING_ENABLED", "true").lower() == "true"
     REID_ENABLED: bool = os.getenv("REID_ENABLED", "true").lower() == "true"
     
+    # Data Mode
+    DATA_MODE: str = os.getenv("DATA_MODE", "real") # "real", "demo", "hybrid"
+    # Video Optimization & Real-Time Event Thresholds
+    VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 2))
+    PLATE_CHECK_INTERVAL_SECONDS: float = float(os.getenv("PLATE_CHECK_INTERVAL_SECONDS", 1.0))
+    MAX_OCR_ATTEMPTS_PER_TRACK: int = int(os.getenv("MAX_OCR_ATTEMPTS_PER_TRACK", 2))
+    RELIABLE_PLATE_CONF: float = float(os.getenv("RELIABLE_PLATE_CONF", 0.75))
+    SEARCH_MATCH_COOLDOWN_SECONDS: float = float(os.getenv("SEARCH_MATCH_COOLDOWN_SECONDS", 2.0))
+    
     class Config:
         env_file = ".env"
 

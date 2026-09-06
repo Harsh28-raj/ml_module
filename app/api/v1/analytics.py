@@ -1,12 +1,15 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
+from sqlalchemy.ext.asyncio import AsyncSession
+from app.database.database import get_db
 from app.services.analytics import analytics_engine
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
 
 @router.get("/traffic")
-def get_traffic():
-    return analytics_engine.get_summary()
+async def get_traffic(session: AsyncSession = Depends(get_db)):
+    return await analytics_engine.get_summary(session)
 
 @router.get("/cameras")
-def get_cameras_analytics():
-    return {"cameras": analytics_engine.camera_counts}
+async def get_cameras_analytics(session: AsyncSession = Depends(get_db)):
+    summary = await analytics_engine.get_summary(session)
+    return {"cameras": summary.get("cameras", {})}

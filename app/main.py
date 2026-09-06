@@ -6,6 +6,7 @@ import numpy as np
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
 from app.config import settings
 from app.ml.pipeline import MLPipeline
 from app.core.event_bus import event_bus
@@ -19,9 +20,9 @@ from app.realtime.websocket import manager
 from app.database.database import async_session_maker
 
 # Wire up event subscribers
-async def on_vehicle_detected(data):
+async def on_vehicle_observation(data):
+    """Processes historical storage and trajectories from a finalized observation."""
     async with async_session_maker() as session:
-        # data is a single track/detection dict
         vehicle_id, decision = await identity_engine.process_detection(session, data)
         
         await analytics_engine.record_detection(session, data)
@@ -29,8 +30,8 @@ async def on_vehicle_detected(data):
         
         transition = await trajectory_engine.update_trajectory(session, vehicle_id, data)
         
-        # Broadcast to WebSocket
-        await manager.broadcast_event("vehicle.detected", {
+        # Broadcast finalized state to WebSocket (optional, depending on UI needs)
+        await manager.broadcast_event("vehicle.finalized", {
             "vehicle_id": vehicle_id,
             "decision": decision,
             "camera_id": data.get("camera_id"),
@@ -39,17 +40,42 @@ async def on_vehicle_detected(data):
         })
         
         if transition:
-            # Need to format datetime if it exists for JSON broadcast
             await manager.broadcast_event("trajectory.updated", {
                 "vehicle_id": transition.vehicle_id,
                 "from": transition.from_camera_id,
                 "to": transition.to_camera_id
             })
 
-event_bus.subscribe("vehicle.detected", on_vehicle_detected)
+async def on_vehicle_search_match(data):
+    """Instantly broadcasts a search match without waiting for DB."""
+    await manager.broadcast_event(data["type"], {
+        "plate": data.get("plate"),
+        "camera_id": data.get("camera_id"),
+        "track_id": data.get("track_id"),
+        "timestamp": data.get("timestamp"),
+        "confidence": data.get("ocr_confidence"),
+        "camera_coords": data.get("camera_coords"),
+        "image_data": data.get("image_data")
+    })
+    
+    # Emit timing diagnostic for benchmark script
+    import time
+    if "timings" in data and data["timings"]:
+        t4_ws_dispatch = time.time()
+        await event_bus.publish("benchmark.timings", {
+            "plate": data.get("plate"),
+            "timings": data.get("timings"),
+            "t4_ws_dispatch": t4_ws_dispatch
+        })
+
+event_bus.subscribe("vehicle.observation", on_vehicle_observation)
+event_bus.subscribe("vehicle.search_match", on_vehicle_search_match)
+event_bus.subscribe("vehicle.search_match_update", on_vehicle_search_match)
 
 # Global reference to MLPipeline to ensure it's loaded only once
 ml_pipeline = None
+
+from app.core.job_manager import job_manager
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -66,16 +92,34 @@ async def lifespan(app: FastAPI):
     ml_pipeline = MLPipeline(config)
     print("ML pipeline loaded and ready.")
     
+    # Start the Job Manager
+    await job_manager.start()
+    
     yield
     
     # Cleanup on shutdown
     ml_pipeline = None
+    await job_manager.stop()
 
 app = FastAPI(
     title="Unified AI ANPR Backend",
     description="City-Wide AI Engine for Multi-Camera ANPR",
     version="1.0.0",
     lifespan=lifespan
+)
+
+# CORS configuration
+origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+]
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=origins,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 app.include_router(analytics.router)
@@ -112,7 +156,9 @@ async def process_frame_endpoint(
         raise HTTPException(status_code=400, detail="Could not decode image")
 
     # The MLPipeline internally generates frame IDs, but we can pass a dummy one for the API endpoint
-    result = ml_pipeline.process_frame(camera_id, "frame_api_test", image)
+    result = await job_manager.run_in_executor(
+        ml_pipeline.process_frame, camera_id, "frame_api_test", image
+    )
     
     # Dispatch each track to the event bus
     for track in result.get("tracks", []):
@@ -124,7 +170,6 @@ async def process_frame_endpoint(
 
 @app.post("/api/v1/ml/process-video")
 async def process_video_endpoint(
-    background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     camera_id: str = Query("CAM_01"),
     process_every_frame: bool = Query(False)
@@ -142,16 +187,33 @@ async def process_video_endpoint(
         os.remove(temp_path)
         raise HTTPException(status_code=500, detail="Failed to save video file")
 
-    from app.ml.video_processor import VideoProcessor
-    processor = VideoProcessor(ml_pipeline, process_fps=5, process_every_frame=process_every_frame)
+    import uuid
+    job_id = f"job_{uuid.uuid4().hex[:8]}"
     
-    try:
-        results = await processor.process_video(temp_path, camera_id)
-    finally:
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
-            
-    return results
+    from app.ml.video_processor import VideoProcessor
+    processor = VideoProcessor(ml_pipeline, process_every_frame=process_every_frame)
+    
+    async def run_processor():
+        try:
+            return await processor.process_video(temp_path, camera_id, job_id)
+        finally:
+            if os.path.exists(temp_path):
+                os.remove(temp_path)
+    
+    # Submit job to job manager
+    await job_manager.submit_job(job_id, run_processor)
+    
+    return {
+        "job_id": job_id,
+        "status": "processing",
+        "message": "Video processing started in background."
+    }
+
+@app.get("/api/v1/ml/jobs/{job_id}")
+async def get_job_status(job_id: str):
+    if job_id not in job_manager.jobs:
+        raise HTTPException(status_code=404, detail="Job not found")
+    return job_manager.jobs[job_id]
 
 @app.post("/api/v1/ml/analyze-image")
 async def analyze_image_endpoint(

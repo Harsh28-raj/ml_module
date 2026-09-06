@@ -46,6 +46,7 @@ class Vehicle(Base):
     last_seen_at = Column(DateTime(timezone=True))
     last_camera_id = Column(String, nullable=True)
     status = Column(String, default="active")
+    source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
     
@@ -66,6 +67,7 @@ class Detection(Base):
     vehicle_type = Column(String)
     vehicle_color = Column(String, nullable=True)
     detection_confidence = Column(Float)
+    source = Column(String, default="real")
     bbox = Column(JSON)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
@@ -93,6 +95,7 @@ class TrajectoryEvent(Base):
     longitude = Column(Float, nullable=True)
     sequence_number = Column(Integer)
     dwell_time = Column(Float, nullable=True)
+    source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
 class CameraTransition(Base):
@@ -107,6 +110,7 @@ class CameraTransition(Base):
     distance = Column(Float, nullable=True)
     estimated_speed = Column(Float, nullable=True)
     confidence = Column(Float)
+    source = Column(String, default="real")
 
 class Alert(Base):
     __tablename__ = "alerts"
@@ -117,6 +121,7 @@ class Alert(Base):
     severity = Column(String)
     message = Column(String)
     metadata_json = Column(JSON, nullable=True)
+    source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
     

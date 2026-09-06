@@ -81,16 +81,54 @@ class MLPipeline:
                 d['track_id'] = i + 1
             return vehicle_detections, []
 
-    def extract_plate_observation(self, vehicle_crop: np.ndarray, global_vx: int, global_vy: int) -> Optional[Dict[str, Any]]:
+    def extract_plate_observation(self, vehicle_crop: np.ndarray, global_vx: int, global_vy: int, debug_info: dict = None) -> Optional[Dict[str, Any]]:
         """Run plate detection and OCR on a vehicle crop and return the observation and attempt metrics."""
-        plate_detections = self.plate_detector.detect(vehicle_crop, conf=0.25)
+        plate_conf_threshold = 0.25
+        t1_start = time.time()
+        plate_detections = self.plate_detector.detect(vehicle_crop, conf=plate_conf_threshold)
+        t1_end = time.time()
+        
+        if not hasattr(self, 'debug_crops_saved'):
+            self.debug_crops_saved = 0
+            
+        if debug_info:
+            frame_num = debug_info.get("frame_number", "?")
+            track_id = debug_info.get("track_id", "?")
+            bbox = debug_info.get("vehicle_bbox", [])
+            h, w = vehicle_crop.shape[:2]
+            raw_count = len(plate_detections)
+            raw_confs = [d.get("confidence", 0) for d in plate_detections]
+            
+            log_str = f"DIAGNOSTIC PlateDetector: frame={frame_num} track={track_id} bbox={bbox} crop_size={(w,h)} conf_thresh={plate_conf_threshold} raw_detections={raw_count} raw_confs={raw_confs}"
+            
+            # Save debug crops
+            if self.debug_crops_saved < 10 and w > 0 and h > 0:
+                import os
+                import cv2
+                os.makedirs("debug_plate_crops", exist_ok=True)
+                raw_path = f"debug_plate_crops/{track_id}_frame_{frame_num}_raw.jpg"
+                cv2.imwrite(raw_path, vehicle_crop)
+                self.debug_crops_saved += 1
+                
+                if plate_detections:
+                    annotated_crop = vehicle_crop.copy()
+                    for pd in plate_detections:
+                        bx1, by1, bx2, by2 = pd['box']
+                        cv2.rectangle(annotated_crop, (bx1, by1), (bx2, by2), (0, 255, 0), 2)
+                    anno_path = f"debug_plate_crops/{track_id}_frame_{frame_num}_annotated.jpg"
+                    cv2.imwrite(anno_path, annotated_crop)
+            
         if not plate_detections:
+            if debug_info:
+                print(f"{log_str} accepted=0 reason='No raw plate detections above threshold'")
             return None
             
         best_plate = None
         best_ocr_conf = 0.0
         best_plate_text = None
         ocr_attempts_count = 0
+        accepted_count = 0
+        reasons = []
         
         if self.ocr_enabled:
             for pd in plate_detections:
@@ -100,17 +138,30 @@ class MLPipeline:
                     from app.ml.preprocessing import preprocess_crop
                     processed_crop = preprocess_crop(plate_crop)
                     ocr_attempts_count += 1
+                    
+                    t2_start = time.time()
                     text, conf = self.ocr.read_crop(processed_crop)
+                    t2_end = time.time()
+                    
                     if text and conf is not None:
+                        accepted_count += 1
                         if conf > best_ocr_conf:
                             best_ocr_conf = conf
                             best_plate_text = text
                             best_plate = pd
+                            best_t2_end = t2_end
+                else:
+                    reasons.append(f"Crop too small: {px2-px1}x{py2-py1}")
                             
         # Even if OCR fails on the crop, if we haven't found a text, we can still fall back 
         # to the highest confidence plate detection just to track that a plate was seen.
         if not best_plate and plate_detections:
             best_plate = max(plate_detections, key=lambda x: x.get('confidence', 0))
+            reasons.append("Fallback to best plate detection (No OCR match)")
+            accepted_count += 1
+
+        if debug_info:
+            print(f"{log_str} accepted={accepted_count} reason='{', '.join(reasons)}'")
 
         if best_plate:
             # Map back to global coordinates
@@ -129,6 +180,10 @@ class MLPipeline:
                 "ocr_confidence": best_ocr_conf,
                 "quality_score": quality_score,
                 "ocr_attempts": ocr_attempts_count,
+                "timing": {
+                    "t1_plate_detected": t1_end,
+                    "t2_ocr_completed": locals().get('best_t2_end', t1_end)
+                },
                 # For backwards compatibility with old tests if needed
                 "bbox": global_plate_box
             }
@@ -153,13 +208,14 @@ class MLPipeline:
 
     def process_frame(self, camera_id: str, frame_id: str, image) -> Dict[str, Any]:
         """
-        Original synchronous processing method for a single image upload API.
-        Does NOT use TrackObservationBuffer.
+        Processes a single frame upload API. 
+        Uses TrackObservationBuffer to aggregate over time if track_id is consistent.
+        Note: True temporal aggregation requires the caller to signal when a track is lost.
         """
         timestamp = datetime.now(timezone.utc).isoformat()
-        tracked_vehicles = self.detect_and_track(camera_id, image)
+        tracked_vehicles, lost_tracks = self.detect_and_track_with_lost(camera_id, image)
         
-        tracks_output = []
+        # 1. Update active tracks
         for tv in tracked_vehicles:
             vx1, vy1, vx2, vy2 = tv['box']
             h, w = image.shape[:2]
@@ -170,21 +226,56 @@ class MLPipeline:
                 continue
 
             vehicle_crop = image[vy1:vy2, vx1:vx2]
+            track_id = f"track_{tv['track_id']}"
             
-            extracted_id = self.extract_identity(vehicle_crop, tv['class_name'], tv.get('confidence', 0.9))
-            obs = self.extract_plate_observation(vehicle_crop, vx1, vy1)
+            # Update best vehicle crop for Re-ID
+            self.track_observation_buffer.update_vehicle_frame(
+                track_id=track_id,
+                candidate_frame=vehicle_crop,
+                detection=tv
+            )
             
-            plate_info = {
-                "text": obs['ocr_text'] if obs else None,
-                "confidence": obs['ocr_confidence'] if obs else None,
-                "bbox": obs['bbox'] if obs else None
+            # Plate Extraction
+            debug_info = {
+                "frame_number": frame_id,
+                "track_id": track_id,
+                "vehicle_bbox": tv['box']
             }
+            obs = self.extract_plate_observation(vehicle_crop, vx1, vy1, debug_info=debug_info)
+            if obs:
+                obs['track_id'] = track_id
+                obs['frame_number'] = frame_id
+                obs['timestamp'] = timestamp
+                self.track_observation_buffer.add_plate_observation(track_id, obs)
 
+        # 2. Finalize lost tracks and emit them
+        tracks_output = []
+        for lt in lost_tracks:
+            track_id = f"track_{lt['track_id']}"
+            best_data = self.track_observation_buffer.finalize(track_id)
+            if not best_data or best_data['best_frame'] is None:
+                continue
+                
+            crop = best_data['best_frame']
+            tv_best = best_data['best_detection']
+            
+            plate_info = self.track_observation_buffer.aggregate_plate_observations(track_id)
+            if not plate_info or plate_info.get('text') is None:
+                plate_info = {"text": None, "confidence": None, "bbox": None, "observations": []}
+                
+            extracted_id = self.extract_identity(
+                vehicle_crop=crop, 
+                class_name=tv_best.get('class_name', 'car'), 
+                confidence=tv_best.get('confidence', 0.9)
+            )
+            
+            vx1, vy1, vx2, vy2 = tv_best['box']
             event_id = f"evt_{uuid.uuid4().hex}"
+            
             tracks_output.append({
                 "event_id": event_id,
                 "schema_version": "1.0",
-                "track_id": f"track_{tv['track_id']}",
+                "track_id": track_id,
                 "vehicle": {**extracted_id['vehicle'], "bbox": [vx1, vy1, vx2, vy2], "color": None, "make": None, "model": None},
                 "plate": plate_info,
                 "reid": extracted_id['reid']
