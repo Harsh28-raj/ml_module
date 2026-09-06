@@ -1,8 +1,10 @@
 import os
 import tempfile
+import time
 import cv2
 import numpy as np
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, BackgroundTasks
 from app.config import settings
 from app.ml.pipeline import MLPipeline
@@ -150,3 +152,92 @@ async def process_video_endpoint(
             os.remove(temp_path)
             
     return results
+
+@app.post("/api/v1/ml/analyze-image")
+async def analyze_image_endpoint(
+    file: UploadFile = File(...),
+    min_confidence: float = Query(0.3, ge=0.0, le=1.0)
+):
+    """Read the plates out of one still image.
+
+    Same detectors and OCR as /process-frame, without the tracker. The tracker
+    needs a vehicle to show up in three consecutive frames before it reports
+    it, which is right for a video feed but means a one-off upload always comes
+    back with an empty tracks list. This runs detection and OCR directly, so a
+    single photo returns what is actually in it.
+
+    Read-only: nothing is written to the database and no events are published.
+    """
+    if not ml_pipeline:
+        raise HTTPException(status_code=503, detail="Pipeline not initialized")
+
+    contents = await file.read()
+    if not contents:
+        raise HTTPException(status_code=400, detail="Empty file uploaded")
+
+    image = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+    if image is None:
+        raise HTTPException(status_code=400, detail="Could not decode image")
+
+    started = time.perf_counter()
+    height, width = image.shape[:2]
+
+    def as_plate(obs):
+        if not obs:
+            return {"text": None, "confidence": None, "bbox": None,
+                    "detector_confidence": None}
+        return {
+            "text": obs["ocr_text"],
+            "confidence": round(obs["ocr_confidence"], 4) if obs["ocr_text"] else None,
+            "bbox": obs["bbox"],
+            "detector_confidence": round(obs["plate_detector_confidence"], 4),
+        }
+
+    detections = []
+    for vehicle in ml_pipeline.vehicle_detector.detect(image, conf=min_confidence):
+        vx1, vy1, vx2, vy2 = vehicle["box"]
+        vx1, vy1 = max(0, vx1), max(0, vy1)
+        vx2, vy2 = min(width, vx2), min(height, vy2)
+
+        # Too small to hold a readable plate; the crop would also be degenerate.
+        if vx2 - vx1 < 10 or vy2 - vy1 < 10:
+            continue
+
+        observation = ml_pipeline.extract_plate_observation(
+            image[vy1:vy2, vx1:vx2], vx1, vy1
+        )
+        detections.append({
+            "source": "vehicle",
+            "vehicle": {
+                "type": vehicle["class_name"],
+                "confidence": round(vehicle["confidence"], 4),
+                "bbox": [vx1, vy1, vx2, vy2],
+            },
+            "plate": as_plate(observation),
+        })
+
+    # A close-up or already-cropped plate photo has no car for the COCO detector
+    # to find, so nothing above would run OCR at all. Fall back to reading the
+    # whole frame as one region - only when no plate text was recovered, so a
+    # normal photo does not get a duplicate entry.
+    if not any(d["plate"]["text"] for d in detections):
+        observation = ml_pipeline.extract_plate_observation(image, 0, 0)
+        if observation and observation["ocr_text"]:
+            detections.append({
+                "source": "full_frame",
+                "vehicle": None,
+                "plate": as_plate(observation),
+            })
+
+    plates = [d["plate"]["text"] for d in detections if d["plate"]["text"]]
+
+    return {
+        "filename": file.filename,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "processing_time_ms": round((time.perf_counter() - started) * 1000, 1),
+        "image": {"width": width, "height": height},
+        "vehicle_count": sum(1 for d in detections if d["vehicle"]),
+        "plate_count": len(plates),
+        "plates": plates,
+        "detections": detections,
+    }
