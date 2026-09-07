@@ -18,7 +18,7 @@ async def run():
     }
     
     pipeline = MLPipeline(config)
-    processor = VideoProcessor(pipeline, process_fps=1, process_every_frame=False)
+    processor = VideoProcessor(pipeline)
     
     print(f"Processing video: {VIDEO_PATH}")
     result = await processor.process_video(VIDEO_PATH, CAMERA_ID)

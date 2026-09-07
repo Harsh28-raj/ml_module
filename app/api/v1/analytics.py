@@ -11,5 +11,6 @@ async def get_traffic(session: AsyncSession = Depends(get_db)):
 
 @router.get("/cameras")
 async def get_cameras_analytics(session: AsyncSession = Depends(get_db)):
-    summary = await analytics_engine.get_summary(session)
-    return {"cameras": summary.get("cameras", {})}
+    # get_camera_counts rather than get_summary: it is the one grouped query
+    # this endpoint needs, and it skips rows with no camera_id.
+    return {"cameras": await analytics_engine.get_camera_counts(session)}

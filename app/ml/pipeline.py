@@ -12,6 +12,7 @@ from app.ml.ocr import PlateOCR
 from app.ml.reid import VehicleReID
 from app.ml.best_frame import TrackObservationBuffer
 from app.ml.video_processor import VideoProcessor
+from app.config import settings
 from app.core.event_bus import event_bus
 
 class MLPipeline:
@@ -49,12 +50,17 @@ class MLPipeline:
         # Buffer bound to this pipeline instance
         self.track_observation_buffer = TrackObservationBuffer()
 
-    def process_video(self, video_path: str, camera_id: str, process_every_frame: bool = False) -> Dict[str, Any]:
+    def process_video(self, video_path: str, camera_id: str, process_every_frame: bool = None) -> Dict[str, Any]:
         """
         Process a video file.
         Delegates to VideoProcessor for frame-by-frame processing.
         """
-        processor = VideoProcessor(self, process_fps=1, process_every_frame=process_every_frame)
+        processor = VideoProcessor(
+            self,
+            process_fps=settings.VIDEO_PROCESS_FPS,
+            process_every_frame=process_every_frame,
+            max_frames=settings.MAX_FRAMES,
+        )
         import asyncio
         return asyncio.run(processor.process_video(video_path, camera_id))
 

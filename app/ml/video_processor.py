@@ -9,10 +9,23 @@ from app.config import settings
 from app.core.event_bus import event_bus
 
 class VideoProcessor:
-    def __init__(self, ml_pipeline, process_fps: int = None, process_every_frame: bool = False):
+    def __init__(
+        self,
+        ml_pipeline,
+        process_fps: int = None,
+        process_every_frame: bool = None,
+        max_frames: int = None,
+    ):
         self.pipeline = ml_pipeline
-        self.process_fps = process_fps or settings.VIDEO_PROCESS_FPS
-        self.process_every_frame = process_every_frame
+        # `is not None` rather than `or`: 0 is a meaningful value for these and
+        # would otherwise silently fall back to the setting.
+        self.process_fps = (
+            process_fps if process_fps is not None else settings.VIDEO_PROCESS_FPS
+        )
+        self.process_every_frame = (
+            process_every_frame if process_every_frame is not None else settings.PROCESS_EVERY_FRAME
+        )
+        self.max_frames = max_frames if max_frames is not None else settings.MAX_FRAMES
         
         self.plate_detection_attempts = 0
         self.plate_observations = 0
@@ -110,6 +123,10 @@ class VideoProcessor:
             frame = queue_item['frame']
             frame_idx = queue_item['frame_idx']
             current_video_time = queue_item['current_video_time']
+
+            if self.max_frames > 0 and frames_processed >= self.max_frames:
+                self.early_terminate_flag = True
+                break
                 
             frames_processed += 1
                 

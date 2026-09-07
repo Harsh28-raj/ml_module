@@ -11,10 +11,6 @@ pgvector
 redis
 websockets
 
-# Imported by app/core/auth.py; without these the app fails to start.
-python-jose[cryptography]
-passlib[bcrypt]
-
 ultralytics==8.4.137
 easyocr==1.7.2
 opencv-python-headless==5.0.0.93

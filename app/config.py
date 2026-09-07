@@ -23,6 +23,11 @@ class Settings(BaseSettings):
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "true").lower() == "true"
     TRACKING_ENABLED: bool = os.getenv("TRACKING_ENABLED", "true").lower() == "true"
     REID_ENABLED: bool = os.getenv("REID_ENABLED", "true").lower() == "true"
+
+    # Video processing. Sampling rate lives in VIDEO_PROCESS_FPS below.
+    # MAX_FRAMES=0 means process until the video ends.
+    PROCESS_EVERY_FRAME: bool = os.getenv("PROCESS_EVERY_FRAME", "true").lower() == "true"
+    MAX_FRAMES: int = int(os.getenv("MAX_FRAMES", 0))
     
     # Data Mode
     DATA_MODE: str = os.getenv("DATA_MODE", "real") # "real", "demo", "hybrid"
@@ -39,5 +44,9 @@ class Settings(BaseSettings):
     
     class Config:
         env_file = ".env"
+        # Ignore unknown keys rather than failing to construct Settings. Every
+        # developer keeps their own .env and keys outlive the code that read
+        # them; without this, one stale line stops the service from starting.
+        extra = "ignore"
 
 settings = Settings()

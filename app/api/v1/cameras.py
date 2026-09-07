@@ -11,22 +11,26 @@ from pydantic import BaseModel
 
 router = APIRouter(prefix="/api/v1/cameras", tags=["cameras"])
 
+# `x: str = None` is the Pydantic v1 spelling and does not make a field
+# optional under v2 - the annotation stays `str`, so a NULL column fails
+# response validation with a 500. Every one of these is nullable in the
+# Camera model, so they have to be spelled `| None`.
 class CameraCreate(BaseModel):
     camera_id: str
     name: str
-    latitude: float = None
-    longitude: float = None
-    location: str = None
-    stream_url: str = None
+    latitude: float | None = None
+    longitude: float | None = None
+    location: str | None = None
+    stream_url: str | None = None
 
 class CameraResponse(CameraCreate):
     id: str
-    status: str
-    
+    status: str | None = None
+
 class CameraUpdate(BaseModel):
-    name: str = None
-    status: str = None
-    stream_url: str = None
+    name: str | None = None
+    status: str | None = None
+    stream_url: str | None = None
 
 @router.get("", response_model=List[CameraResponse])
 async def list_cameras(db: AsyncSession = Depends(get_db)):

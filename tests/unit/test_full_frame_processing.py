@@ -4,6 +4,7 @@ import numpy as np
 from app.ml.video_processor import VideoProcessor
 from app.ml.pipeline import MLPipeline
 import cv2
+from app.config import settings
 
 class MockVideoCapture:
     def __init__(self, frame_count, vehicles_per_frame):
@@ -30,10 +31,19 @@ class MockVideoCapture:
     def release(self):
         pass
 
+@pytest.fixture
 def mock_pipeline():
     pipeline = MagicMock(spec=MLPipeline)
     pipeline.track_observation_buffer = MagicMock()
     pipeline.track_observation_buffer.tracks = {}
+    # The consensus result is compared against RELIABLE_PLATE_CONF, so it has to
+    # be a real number - a bare MagicMock raises TypeError on the comparison.
+    pipeline.track_observation_buffer.aggregate_plate_observations.return_value = {
+        "text": "TEST1",
+        "confidence": 0.8,
+    }
+    # No best frame recorded, so the processor falls back to the vehicle crop.
+    pipeline.track_observation_buffer.get_best.return_value = None
     return pipeline
 
 @pytest.mark.asyncio
@@ -121,18 +131,36 @@ async def test_process_skip_frame(mock_pipeline):
             "ocr_confidence": 0.8
         }
         
-        processor = VideoProcessor(mock_pipeline, process_fps=5, process_every_frame=False)
+        # Explicit fps, not the setting: the assertion below counts frames, so
+        # reading it from the environment would make the test depend on .env.
+        processor = VideoProcessor(
+            mock_pipeline,
+            process_fps=5,
+            process_every_frame=False,
+        )
         processor._finalize_track = MagicMock(return_value={"track_id": "track_1"})
         
         result = await processor.process_video(video_path, "CAM1")
         
         assert result["frames_total"] == 240
         assert result["frames_processed"] == 40
-        # In the fallback logic, plate extraction is only called once per finalized track at the end.
-        # But wait, in the test I mocked _finalize_track so the extraction at the end doesn't actually trigger.
-        # So plate_detection_attempts will be 0 in this specific test because it happens inside _finalize_track.
-        # That's expected for this mock.
-        assert result["plate_detection_attempts"] == 0
+        # One plate check, not one per processed frame: the mocked consensus
+        # returns 0.8, which clears RELIABLE_PLATE_CONF, so the track is marked
+        # reliable and every later frame skips the check.
+        assert result["plate_detection_attempts"] == 1
+
+@pytest.mark.asyncio
+async def test_max_frames_limits_processed_frames(mock_pipeline):
+    mock_cap = MockVideoCapture(240, 1)
+
+    with patch("cv2.VideoCapture", return_value=mock_cap):
+        mock_pipeline.detect_and_track_with_lost.return_value = ([], [])
+        processor = VideoProcessor(mock_pipeline, process_every_frame=True, max_frames=7)
+
+        result = await processor.process_video("dummy.mp4", "CAM1")
+
+        assert result["frames_total"] == 240
+        assert result["frames_processed"] == 7
 
 if __name__ == "__main__":
     import asyncio
