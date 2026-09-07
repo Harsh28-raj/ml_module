@@ -18,6 +18,7 @@ class Camera(Base):
     location = Column(String, nullable=True)
     status = Column(String, default="offline")
     stream_url = Column(String, nullable=True)
+    source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
 

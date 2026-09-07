@@ -32,9 +32,11 @@ class CameraUpdate(BaseModel):
     status: str | None = None
     stream_url: str | None = None
 
+from app.services.filtering import get_source_filter
+
 @router.get("", response_model=List[CameraResponse])
 async def list_cameras(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Camera))
+    result = await db.execute(select(Camera).where(get_source_filter(Camera)))
     return result.scalars().all()
 
 @router.post("", response_model=CameraResponse)

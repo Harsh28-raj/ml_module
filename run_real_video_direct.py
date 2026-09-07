@@ -4,7 +4,9 @@ from app.config import settings
 from app.ml.pipeline import MLPipeline
 from app.ml.video_processor import VideoProcessor
 
-VIDEO_PATH = "WhatsApp Video 2026-09-05 at 12.40.14 PM (1).mp4"
+import sys
+
+VIDEO_PATH = sys.argv[1] if len(sys.argv) > 1 else "data/WhatsApp Video 2026-09-07 at 5.54.32 PM.mp4"
 CAMERA_ID = "test-camera-01"
 
 async def run():

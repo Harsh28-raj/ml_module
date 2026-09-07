@@ -13,6 +13,7 @@ router = APIRouter(tags=["vehicles"])
 from app.services.search import search_manager
 import asyncio
 from fastapi import BackgroundTasks
+from app.services.filtering import get_source_filter
 
 # Note: Search routes go before /{vehicle_id} to avoid matching
 @router.get("/api/v1/search/vehicles")
@@ -30,19 +31,21 @@ async def search_vehicles(plate: str, background_tasks: BackgroundTasks, db: Asy
     background_tasks.add_task(delayed_remove)
     
     # 2. Query historical data from DB
-    result = await db.execute(select(Vehicle).where(Vehicle.plate_number.ilike(f"%{plate}%")))
+    result = await db.execute(
+        select(Vehicle).where(Vehicle.plate_number.ilike(f"%{plate}%"), get_source_filter(Vehicle))
+    )
     vehicles = result.scalars().all()
     
     return vehicles
 
 @router.get("/api/v1/vehicles")
 async def list_vehicles(skip: int = 0, limit: int = 50, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Vehicle).offset(skip).limit(limit))
+    result = await db.execute(select(Vehicle).where(get_source_filter(Vehicle)).offset(skip).limit(limit))
     return result.scalars().all()
 
 @router.get("/api/v1/vehicles/{vehicle_id}")
 async def get_vehicle(vehicle_id: str, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id))
+    result = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id, get_source_filter(Vehicle)))
     vehicle = result.scalar_one_or_none()
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
@@ -50,13 +53,16 @@ async def get_vehicle(vehicle_id: str, db: AsyncSession = Depends(get_db)):
 
 @router.get("/api/v1/vehicles/{vehicle_id}/detections")
 async def get_vehicle_detections(vehicle_id: str, db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(Detection).where(Detection.vehicle_id == vehicle_id).order_by(Detection.timestamp.desc()))
+    result = await db.execute(
+        select(Detection).where(Detection.vehicle_id == vehicle_id, get_source_filter(Detection))
+        .order_by(Detection.timestamp.desc())
+    )
     return result.scalars().all()
 
 @router.get("/api/v1/vehicles/{vehicle_id}/trajectory")
 async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get_db)):
     # Fetch vehicle
-    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id))
+    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id, get_source_filter(Vehicle)))
     vehicle = v_res.scalar_one_or_none()
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
@@ -64,7 +70,7 @@ async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get
     # Fetch trajectory events ordered by sequence
     result = await db.execute(
         select(TrajectoryEvent)
-        .where(TrajectoryEvent.vehicle_id == vehicle_id)
+        .where(TrajectoryEvent.vehicle_id == vehicle_id, get_source_filter(TrajectoryEvent))
         .order_by(TrajectoryEvent.sequence_number.asc())
     )
     events = result.scalars().all()

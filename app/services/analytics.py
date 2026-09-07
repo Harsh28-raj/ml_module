@@ -4,6 +4,7 @@ from sqlalchemy.future import select
 from sqlalchemy import func, text
 from app.database.models import Detection, Vehicle, CameraTransition, TrajectoryEvent
 from app.config import settings
+from app.services.filtering import get_source_filter
 
 class AnalyticsEngine:
     async def get_peak_hours(self, session: AsyncSession) -> List[Dict[str, Any]]:
@@ -11,7 +12,7 @@ class AnalyticsEngine:
         query = select(
             func.extract('hour', Detection.timestamp).label('hour'),
             func.count(Detection.id).label('count')
-        ).where(Detection.source == settings.DATA_MODE if settings.DATA_MODE != 'hybrid' else True)\
+        ).where(get_source_filter(Detection))\
          .group_by('hour').order_by('hour')
         
         result = await session.execute(query)
@@ -22,7 +23,7 @@ class AnalyticsEngine:
             CameraTransition.from_camera_id,
             CameraTransition.to_camera_id,
             func.count(CameraTransition.id).label('count')
-        ).where(CameraTransition.source == settings.DATA_MODE if settings.DATA_MODE != 'hybrid' else True)\
+        ).where(get_source_filter(CameraTransition))\
          .group_by(CameraTransition.from_camera_id, CameraTransition.to_camera_id)\
          .order_by(text('count DESC')).limit(10)
          
@@ -33,7 +34,7 @@ class AnalyticsEngine:
         query = select(
             Detection.camera_id,
             func.count(Detection.id).label('count')
-        ).where(Detection.source == settings.DATA_MODE if settings.DATA_MODE != 'hybrid' else True)\
+        ).where(get_source_filter(Detection))\
          .group_by(Detection.camera_id)
          
         result = await session.execute(query)
@@ -45,7 +46,7 @@ class AnalyticsEngine:
     async def get_summary(self, session: AsyncSession) -> Dict[str, Any]:
         result_total = await session.execute(
             select(func.count(Vehicle.id))
-            .where(Vehicle.source == settings.DATA_MODE if settings.DATA_MODE != 'hybrid' else True)
+            .where(get_source_filter(Vehicle))
         )
         total_vehicles = result_total.scalar_one_or_none() or 0
         
