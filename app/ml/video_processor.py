@@ -19,6 +19,14 @@ class VideoProcessor:
         self.ocr_attempts = 0
         self.ocr_successes = 0
         
+        # Timing Accumulators
+        self.time_video_open = 0.0
+        self.time_frame_read = 0.0
+        self.time_vehicle_detect = 0.0
+        self.time_plate_detect = 0.0
+        self.time_ocr = 0.0
+        self.time_db_event = 0.0
+        
         # TrackProcessingState
         self.track_states: Dict[str, Dict[str, Any]] = {}
 
@@ -34,9 +42,11 @@ class VideoProcessor:
         return self.track_states[track_id]
 
     async def process_video(self, video_path: str, camera_id: str, job_id: str = None) -> Dict[str, Any]:
+        t0 = time.time()
         cap = cv2.VideoCapture(video_path)
         if not cap.isOpened():
             raise ValueError(f"Could not open video: {video_path}")
+        self.time_video_open += time.time() - t0
 
         source_fps = cap.get(cv2.CAP_PROP_FPS)
         if source_fps <= 0:
@@ -48,34 +58,69 @@ class VideoProcessor:
         else:
             frame_skip = max(1, int(source_fps / self.process_fps))
         
-        frame_idx = 0
+        # Phase 2: Decoupled Ingestion Queue
+        frame_queue = asyncio.Queue(maxsize=10) # Bounded queue for backpressure
+        self.early_terminate_flag = False
+        
+        async def frame_producer():
+            f_idx = 0
+            while not self.early_terminate_flag:
+                t_start_read = time.time()
+                
+                # Use executor to avoid blocking the event loop with OpenCV
+                from app.core.job_manager import job_manager
+                ret, frame = await job_manager.run_in_executor(cap.read)
+                self.time_frame_read += time.time() - t_start_read
+                
+                if not ret:
+                    break
+                    
+                f_idx += 1
+                
+                if f_idx % frame_skip != 0:
+                    continue
+                    
+                # Put to queue, applies backpressure if consumer is slow
+                await frame_queue.put({
+                    'frame': frame,
+                    'frame_idx': f_idx,
+                    'current_video_time': f_idx / source_fps
+                })
+            
+            # EOF marker
+            await frame_queue.put(None)
+            
+        producer_task = asyncio.create_task(frame_producer())
+        
         frames_processed = 0
         finalized_events = []
+        pending_ocr_tasks = set()
         
         start_time = time.time()
         
         while True:
-            ret, frame = cap.read()
-            if not ret:
+            if self.early_terminate_flag:
                 break
                 
-            frame_idx += 1
-            current_video_time = frame_idx / source_fps
+            queue_item = await frame_queue.get()
+            if queue_item is None:
+                frame_queue.task_done()
+                break
                 
-            if frame_idx % frame_skip != 0:
-                continue
+            frame = queue_item['frame']
+            frame_idx = queue_item['frame_idx']
+            current_video_time = queue_item['current_video_time']
                 
             frames_processed += 1
                 
-            # Yield control to event loop so WebSocket and other routes aren't blocked
-            await asyncio.sleep(0.001)
-                
             # Phase 1: Detect and Track
             # Run in executor to prevent blocking the asyncio event loop
+            t_start_detect = time.time()
             from app.core.job_manager import job_manager
             tracked_vehicles, lost_tracks = await job_manager.run_in_executor(
                 self.pipeline.detect_and_track_with_lost, camera_id, frame
             )
+            self.time_vehicle_detect += time.time() - t_start_detect
             
             frame_plate_attempts = 0
             for tv in tracked_vehicles:
@@ -84,7 +129,8 @@ class VideoProcessor:
                 vx1, vy1 = max(0, vx1), max(0, vy1)
                 vx2, vy2 = min(w, vx2), min(h, vy2)
                 
-                if vx2 - vx1 < 10 or vy2 - vy1 < 10:
+                # Skip tiny far-away background cars where plate is impossible to read
+                if (vx2 - vx1) < 60 or (vy2 - vy1) < 60:
                     continue
 
                 vehicle_crop = frame[vy1:vy2, vx1:vx2]
@@ -99,16 +145,17 @@ class VideoProcessor:
                 
                 state = self._get_track_state(track_id)
                 
-                # Phase 4 & 7: Throttle plate detection and early termination
+                # Throttle plate detection and early termination (at most once every 1s per vehicle)
                 time_since_check = current_video_time - state['last_plate_check']
-                should_check_plate = self.process_every_frame or (time_since_check >= settings.PLATE_CHECK_INTERVAL_SECONDS and not state['reliable_reached'])
+                should_check_plate = (time_since_check >= settings.PLATE_CHECK_INTERVAL_SECONDS and not state['reliable_reached'])
                 
                 if should_check_plate:
-                    # Phase 6: Bounded OCR
-                    if self.process_every_frame or state['ocr_attempts'] < settings.MAX_OCR_ATTEMPTS_PER_TRACK:
+                    # Bounded OCR (max 2 attempts per vehicle track)
+                    if state['ocr_attempts'] < settings.MAX_OCR_ATTEMPTS_PER_TRACK:
                         frame_plate_attempts += 1
                         self.plate_detection_attempts += 1
                         state['last_plate_check'] = current_video_time
+
                         
                         debug_info = {
                             "frame_number": frame_idx,
@@ -116,68 +163,70 @@ class VideoProcessor:
                             "vehicle_bbox": tv['box']
                         }
                         
-                        from app.core.job_manager import job_manager
-                        obs = await job_manager.run_in_executor(
-                            self.pipeline.extract_plate_observation, vehicle_crop, vx1, vy1, debug_info
-                        )
-                        if obs:
-                            self.plate_observations += 1
-                            attempts_made = obs.get('ocr_attempts', 1)
-                            self.ocr_attempts += attempts_made
-                            state['ocr_attempts'] += attempts_made
-                            
-                            if obs.get('ocr_text'):
-                                self.ocr_successes += 1
-                                
-                            obs['track_id'] = track_id
-                            obs['frame_number'] = frame_idx
-                            obs['timestamp'] = datetime.now(timezone.utc).isoformat()
-                            self.pipeline.track_observation_buffer.add_plate_observation(track_id, obs)
-                            
-                            # Phase 8: Evaluate Temporal OCR consensus
-                            plate_info = self.pipeline.track_observation_buffer.aggregate_plate_observations(track_id)
-                            conf = plate_info.get('confidence') or 0.0
-                            if conf >= settings.RELIABLE_PLATE_CONF:
-                                state['reliable_reached'] = True
-                            
-                            # Phase 11/12: Trigger active search provisional match check (to be implemented)
-                            best_track_data = self.pipeline.track_observation_buffer.get_best(track_id)
-                            best_crop = best_track_data['best_frame'] if best_track_data else vehicle_crop
-                            
-                            matched = await self._evaluate_active_search(
-                                camera_id, 
-                                track_id, 
-                                plate_info, 
-                                current_video_time, 
-                                best_crop,
-                                obs.get("timing", {})
+                        # Phase 6: Bounded OCR - Decoupled as an Async Task
+                        async def run_ocr_task(v_crop, x1, y1, d_info, t_id, f_idx, s, c_time):
+                            from app.core.job_manager import job_manager
+                            o = await job_manager.run_in_executor(
+                                self.pipeline.extract_plate_observation, v_crop, x1, y1, d_info
                             )
-                            
-                            if matched:
-                                print(f"🎯 Target matched! Early terminating video processing.")
-                                cap.release()
-                                return {
-                                    "status": "success",
-                                    "camera_id": camera_id,
-                                    "job_id": job_id,
-                                    "frames_total": frames_total,
-                                    "frames_processed": frames_processed,
-                                    "plate_detection_attempts": self.plate_detection_attempts,
-                                    "plate_observations": self.plate_observations,
-                                    "ocr_attempts": self.ocr_attempts,
-                                    "ocr_successes": self.ocr_successes,
-                                    "tracks_processed": len(finalized_events),
-                                    "tracks": finalized_events,
-                                    "total_processing_ms": (time.time() - start_time) * 1000,
-                                    "early_terminated": True
-                                }
+                            if o:
+                                self.time_plate_detect += o.get("timing", {}).get("plate_duration", 0.0)
+                                self.time_ocr += o.get("timing", {}).get("ocr_duration", 0.0)
+                                
+                                self.plate_observations += 1
+                                attempts_made = o.get('ocr_attempts', 1)
+                                self.ocr_attempts += attempts_made
+                                s['ocr_attempts'] += attempts_made
+                                
+                                if o.get('ocr_text'):
+                                    self.ocr_successes += 1
+                                    
+                                o['track_id'] = t_id
+                                o['frame_number'] = f_idx
+                                o['timestamp'] = datetime.now(timezone.utc).isoformat()
+                                
+                                t_start_db = time.time()
+                                self.pipeline.track_observation_buffer.add_plate_observation(t_id, o)
+                                
+                                # Phase 8: Evaluate Temporal OCR consensus
+                                plate_info = self.pipeline.track_observation_buffer.aggregate_plate_observations(t_id)
+                                conf = plate_info.get('confidence') or 0.0
+                                if conf >= settings.RELIABLE_PLATE_CONF:
+                                    s['reliable_reached'] = True
+                                    
+                                self.time_db_event += time.time() - t_start_db
+                                
+                                # Phase 11/12: Trigger active search provisional match check
+                                best_track_data = self.pipeline.track_observation_buffer.get_best(t_id)
+                                best_crop = best_track_data['best_frame'] if best_track_data else v_crop
+                                
+                                matched = await self._evaluate_active_search(
+                                    camera_id, 
+                                    t_id, 
+                                    plate_info, 
+                                    c_time, 
+                                    best_crop,
+                                    o.get("timing", {})
+                                )
+                                
+                                if matched:
+                                    print(f"🎯 Target matched! Early terminating video processing.")
+                                    self.early_terminate_flag = True
+                        
+                        task = asyncio.create_task(run_ocr_task(vehicle_crop, vx1, vy1, debug_info, track_id, frame_idx, state, current_video_time))
+                        pending_ocr_tasks.add(task)
+                        task.add_done_callback(pending_ocr_tasks.discard)
                             
             # Handle lost tracks
+            t_start_db = time.time()
+            tasks = []
             for lt in lost_tracks:
                 track_id = f"{camera_id}_track_{lt['track_id']}"
-                event = await self._finalize_track(camera_id, track_id)
-                if event:
-                    finalized_events.append(event)
+                tasks.append(self._finalize_track(camera_id, track_id))
+            if tasks:
+                events = await asyncio.gather(*tasks)
+                finalized_events.extend([e for e in events if e])
+            self.time_db_event += time.time() - t_start_db
                     
             # Publish video progress
             if job_id and frames_processed % 10 == 0:
@@ -187,23 +236,60 @@ class VideoProcessor:
                     "frames_total": frames_total,
                     "frames_sampled": frames_processed,
                     "plates_recognized": self.ocr_successes,
-                    "progress": frames_processed / (frames_total / frame_skip) if frames_total > 0 else 0
+                    "progress": frames_processed / (frames_total / frame_skip) if frames_total > 0 and frame_skip > 0 else 0
                 })
+                
+            frame_queue.task_done()
+
+        # Wait for producer to finish (it should be done if we received None or early termination)
+        if self.early_terminate_flag:
+            producer_task.cancel()
+            try:
+                await producer_task
+            except asyncio.CancelledError:
+                pass
+        else:
+            await producer_task
+
+        # Wait for all pending OCR tasks to complete before finalizing tracks
+        if pending_ocr_tasks:
+            await asyncio.gather(*pending_ocr_tasks)
 
         # Finalize any remaining tracks when video ends
+        t_start_db = time.time()
         remaining_tracks = list(self.pipeline.track_observation_buffer.tracks.keys())
+        tasks = []
         for track_id in remaining_tracks:
             if track_id.startswith(f"{camera_id}_"):
-                event = await self._finalize_track(camera_id, track_id)
-                if event:
-                    finalized_events.append(event)
+                tasks.append(self._finalize_track(camera_id, track_id))
+        if tasks:
+            events = await asyncio.gather(*tasks)
+            finalized_events.extend([e for e in events if e])
+        self.time_db_event += time.time() - t_start_db
 
         cap.release()
         
+        # Sort tracks so that vehicles with detected plates appear at the TOP
+        finalized_events.sort(
+            key=lambda e: (
+                1 if e.get("plate", {}).get("text") else 0,
+                e.get("plate", {}).get("confidence") or 0.0
+            ),
+            reverse=True
+        )
+        
+        detected_plates = [
+            e.get("plate", {}).get("text")
+            for e in finalized_events
+            if e.get("plate", {}).get("text")
+        ]
+
         return {
             "status": "success",
             "camera_id": camera_id,
             "job_id": job_id,
+            "detected_plates": detected_plates,
+            "best_plate": detected_plates[0] if detected_plates else None,
             "frames_total": frames_total,
             "frames_processed": frames_processed,
             "plate_detection_attempts": self.plate_detection_attempts,
@@ -212,8 +298,18 @@ class VideoProcessor:
             "ocr_successes": self.ocr_successes,
             "tracks_processed": len(finalized_events),
             "tracks": finalized_events,
-            "total_processing_ms": (time.time() - start_time) * 1000
+            "total_processing_ms": (time.time() - start_time) * 1000,
+            "timings": {
+                "T1_video_open": self.time_video_open,
+                "T2_frame_read": self.time_frame_read,
+                "T3_vehicle_detect": self.time_vehicle_detect,
+                "T4_plate_detect": self.time_plate_detect,
+                "T5_ocr": self.time_ocr,
+                "T6_db_event": self.time_db_event,
+                "total_wall_clock": time.time() - start_time
+            }
         }
+
         
     async def _evaluate_active_search(self, camera_id: str, track_id: str, plate_info: Dict[str, Any], current_video_time: float, vehicle_crop: Any, timings: Dict[str, float] = {}):
         from app.services.search import search_manager

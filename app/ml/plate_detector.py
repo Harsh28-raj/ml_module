@@ -1,4 +1,6 @@
 from pathlib import Path
+import threading
+import numpy as np
 from ultralytics import YOLO
 
 DEDUP_IOU = 0.4
@@ -11,6 +13,7 @@ class PlateDetector:
         if not Path(model_path).exists():
             raise FileNotFoundError(f"Plate model not found at {model_path}")
         self.model = YOLO(model_path)
+        self._lock = threading.Lock()
         
         self.device = None
         if device.lower() in ('cuda', 'auto'):
@@ -21,6 +24,13 @@ class PlateDetector:
                 self.device = 'cpu'
         else:
             self.device = 'cpu'
+
+        # Warm-up inference so Ultralytics model fusion happens once safely
+        try:
+            dummy = np.zeros((64, 64, 3), dtype=np.uint8)
+            self.model.predict(source=dummy, device=self.device, verbose=False)
+        except Exception:
+            pass
 
     def _overlap_ratios(self, box_a, box_b):
         """Return (IoU, IoM) for two xyxy boxes."""

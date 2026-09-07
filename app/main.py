@@ -25,6 +25,32 @@ async def on_vehicle_observation(data):
     async with async_session_maker() as session:
         vehicle_id, decision = await identity_engine.process_detection(session, data)
         
+        # Save detection record
+        import uuid
+        import dateutil.parser
+        from app.database.models import Detection
+        timestamp_str = data.get('timestamp')
+        ts = dateutil.parser.parse(timestamp_str) if timestamp_str else datetime.now(timezone.utc)
+        vx1, vy1, vx2, vy2 = data.get('vehicle', {}).get('bbox', [0, 0, 0, 0])
+        
+        detection_obj = Detection(
+            id=f"det_{uuid.uuid4().hex[:8]}",
+            event_id=data.get('event_id', f"evt_{uuid.uuid4().hex}"),
+            vehicle_id=vehicle_id,
+            camera_id=data.get('camera_id'),
+            track_id=data.get('track_id'),
+            timestamp=ts,
+            frame_id="1",
+            plate_text=data.get('plate', {}).get('text'),
+            plate_confidence=data.get('plate', {}).get('confidence'),
+            vehicle_type=data.get('vehicle', {}).get('type', 'car'),
+            detection_confidence=data.get('vehicle', {}).get('confidence', 0.9),
+            source=data.get('source', 'real'),
+            bbox=[vx1, vy1, vx2, vy2]
+        )
+        session.add(detection_obj)
+        await session.commit()
+        
         await analytics_engine.record_detection(session, data)
         await alert_engine.check_detection(session, data, vehicle_id)
         
@@ -108,19 +134,15 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS configuration
-origins = [
-    "http://localhost:5173",
-    "http://127.0.0.1:5173",
-]
-
+# CORS configuration (Open access for Hackathon / Demo)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=origins,
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 app.include_router(analytics.router)
 app.include_router(websocket_router.router)

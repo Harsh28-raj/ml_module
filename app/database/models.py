@@ -97,6 +97,7 @@ class CameraTransition(Base):
     distance = Column(Float, nullable=True)
     estimated_speed = Column(Float, nullable=True)
     confidence = Column(Float)
+    impossible_transition = Column(Integer, default=0) # SQLite boolean fallback or boolean
     source = Column(String, default="real")
 
 class Alert(Base):

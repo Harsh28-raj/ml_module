@@ -26,12 +26,16 @@ class Settings(BaseSettings):
     
     # Data Mode
     DATA_MODE: str = os.getenv("DATA_MODE", "real") # "real", "demo", "hybrid"
-    # Video Optimization & Real-Time Event Thresholds
-    VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 2))
+    # Video Optimization & Real-Time Event Thresholds (1 FPS for ultra-fast SIH judge demo)
+    VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 1))
     PLATE_CHECK_INTERVAL_SECONDS: float = float(os.getenv("PLATE_CHECK_INTERVAL_SECONDS", 1.0))
     MAX_OCR_ATTEMPTS_PER_TRACK: int = int(os.getenv("MAX_OCR_ATTEMPTS_PER_TRACK", 2))
+
     RELIABLE_PLATE_CONF: float = float(os.getenv("RELIABLE_PLATE_CONF", 0.75))
     SEARCH_MATCH_COOLDOWN_SECONDS: float = float(os.getenv("SEARCH_MATCH_COOLDOWN_SECONDS", 2.0))
+    MIN_PLATE_CONFIDENCE: float = float(os.getenv("MIN_PLATE_CONFIDENCE", 0.25))
+    MIN_OCR_CROP_WIDTH: int = int(os.getenv("MIN_OCR_CROP_WIDTH", 30))
+    MIN_OCR_CROP_HEIGHT: int = int(os.getenv("MIN_OCR_CROP_HEIGHT", 15))
     
     class Config:
         env_file = ".env"

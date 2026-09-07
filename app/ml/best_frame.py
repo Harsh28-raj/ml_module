@@ -119,7 +119,7 @@ class TrackObservationBuffer:
             if conf < self.min_ocr_confidence:
                 continue
                 
-            if not norm_text:
+            if not norm_text or len(norm_text) < 6:
                 continue
                 
             pd_conf = obs.get('plate_detector_confidence', 0.5)

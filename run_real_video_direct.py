@@ -18,7 +18,7 @@ async def run():
     }
     
     pipeline = MLPipeline(config)
-    processor = VideoProcessor(pipeline, process_fps=5, process_every_frame=True)
+    processor = VideoProcessor(pipeline, process_fps=1, process_every_frame=False)
     
     print(f"Processing video: {VIDEO_PATH}")
     result = await processor.process_video(VIDEO_PATH, CAMERA_ID)
@@ -29,6 +29,17 @@ async def run():
     print(f"plate_detection_attempts: {result.get('plate_detection_attempts')}")
     print(f"plate_observations: {result.get('plate_observations')}")
     print(f"tracks_processed: {result.get('tracks_processed')}")
+    
+    timings = result.get("timings", {})
+    if timings:
+        print("\n--- TIMING METRICS ---")
+        print(f"T1 (Video Open): {timings.get('T1_video_open', 0):.3f}s")
+        print(f"T2 (Frame Read): {timings.get('T2_frame_read', 0):.3f}s")
+        print(f"T3 (Vehicle Detect): {timings.get('T3_vehicle_detect', 0):.3f}s")
+        print(f"T4 (Plate Detect): {timings.get('T4_plate_detect', 0):.3f}s")
+        print(f"T5 (OCR): {timings.get('T5_ocr', 0):.3f}s")
+        print(f"T6 (DB Event): {timings.get('T6_db_event', 0):.3f}s")
+        print(f"Total Wall Clock: {timings.get('total_wall_clock', 0):.3f}s")
     
     print("\n--- TRACKS ---")
     tracks = result.get('tracks', [])

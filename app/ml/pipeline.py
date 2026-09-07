@@ -54,7 +54,7 @@ class MLPipeline:
         Process a video file.
         Delegates to VideoProcessor for frame-by-frame processing.
         """
-        processor = VideoProcessor(self, process_fps=5, process_every_frame=process_every_frame)
+        processor = VideoProcessor(self, process_fps=1, process_every_frame=process_every_frame)
         import asyncio
         return asyncio.run(processor.process_video(video_path, camera_id))
 
@@ -72,7 +72,7 @@ class MLPipeline:
 
     def detect_and_track_with_lost(self, camera_id: str, image) -> Tuple[list, list]:
         """Phase 1 with lost tracks: Run vehicle detection and multi-camera tracking, returning both active and lost tracks."""
-        vehicle_detections = self.vehicle_detector.detect(image, conf=0.3)
+        vehicle_detections = self.vehicle_detector.detect(image, conf=0.5)
         
         if self.tracking_enabled:
             return self.tracker.update(camera_id, vehicle_detections)
@@ -83,7 +83,8 @@ class MLPipeline:
 
     def extract_plate_observation(self, vehicle_crop: np.ndarray, global_vx: int, global_vy: int, debug_info: dict = None) -> Optional[Dict[str, Any]]:
         """Run plate detection and OCR on a vehicle crop and return the observation and attempt metrics."""
-        plate_conf_threshold = 0.25
+        from app.config import settings
+        plate_conf_threshold = settings.MIN_PLATE_CONFIDENCE
         t1_start = time.time()
         plate_detections = self.plate_detector.detect(vehicle_crop, conf=plate_conf_threshold)
         t1_end = time.time()
@@ -131,17 +132,24 @@ class MLPipeline:
         reasons = []
         
         if self.ocr_enabled:
+            from app.config import settings
+            ocr_total_time = 0.0
             for pd in plate_detections:
                 px1, py1, px2, py2 = pd['box']
-                if px2 - px1 > 2 and py2 - py1 > 2:
+                if (px2 - px1) >= settings.MIN_OCR_CROP_WIDTH and (py2 - py1) >= settings.MIN_OCR_CROP_HEIGHT:
                     plate_crop = vehicle_crop[py1:py2, px1:px2]
-                    from app.ml.preprocessing import preprocess_crop
-                    processed_crop = preprocess_crop(plate_crop)
+                    
+                    # Optional: compute sharpness of the crop to avoid blurry OCR.
+                    # if cv2.Laplacian(cv2.cvtColor(plate_crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var() < 50.0:
+                    #     reasons.append("Crop too blurry")
+                    #     continue
+
                     ocr_attempts_count += 1
                     
                     t2_start = time.time()
-                    text, conf = self.ocr.read_crop(processed_crop)
+                    text, conf = self.ocr.read_crop(plate_crop)
                     t2_end = time.time()
+                    ocr_total_time += (t2_end - t2_start)
                     
                     if text and conf is not None:
                         accepted_count += 1
@@ -181,8 +189,8 @@ class MLPipeline:
                 "quality_score": quality_score,
                 "ocr_attempts": ocr_attempts_count,
                 "timing": {
-                    "t1_plate_detected": t1_end,
-                    "t2_ocr_completed": locals().get('best_t2_end', t1_end)
+                    "plate_duration": (t1_end - t1_start),
+                    "ocr_duration": locals().get('ocr_total_time', 0.0)
                 },
                 # For backwards compatibility with old tests if needed
                 "bbox": global_plate_box

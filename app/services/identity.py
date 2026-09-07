@@ -13,7 +13,7 @@ class IdentityEngine:
         Returns: (vehicle_id, decision: 'MATCH' | 'UNCERTAIN' | 'NEW_VEHICLE')
         """
         plate = detection.get('plate', {}).get('text')
-        plate_conf = detection.get('plate', {}).get('confidence', 0.0)
+        plate_conf = detection.get('plate', {}).get('confidence') or 0.0
         reid = detection.get('reid', {}).get('embedding', [])
         
         # 1. Strong plate match (Threshold lowered since temporal consensus is robust)
