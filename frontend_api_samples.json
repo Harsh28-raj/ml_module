@@ -1,0 +1,155 @@
+{
+  "GET /api/v1/cameras": [
+    {
+      "id": "cam_abcd1234",
+      "camera_id": "CAM_01",
+      "name": "Main Street Camera",
+      "latitude": 40.7128,
+      "longitude": -74.0060,
+      "location": "Intersection 1",
+      "stream_url": "rtsp://camera1.local/stream",
+      "status": "online",
+      "source": "real"
+    }
+  ],
+  "GET /api/v1/cameras/{camera_id}": {
+    "id": "cam_abcd1234",
+    "camera_id": "CAM_01",
+    "name": "Main Street Camera",
+    "latitude": 40.7128,
+    "longitude": -74.0060,
+    "location": "Intersection 1",
+    "stream_url": "rtsp://camera1.local/stream",
+    "status": "online",
+    "source": "real"
+  },
+  "GET /api/v1/vehicles": [
+    {
+      "id": "veh_efgh5678",
+      "plate_number": "ABC-1234",
+      "vehicle_type": "car",
+      "color": "red",
+      "make": "Toyota",
+      "model": "Camry",
+      "first_seen_at": "2026-09-07T10:00:00Z",
+      "last_seen_at": "2026-09-07T10:05:00Z",
+      "last_camera_id": "CAM_01",
+      "status": "active",
+      "source": "real"
+    }
+  ],
+  "GET /api/v1/vehicles/{vehicle_id}": {
+    "id": "veh_efgh5678",
+    "plate_number": "ABC-1234",
+    "vehicle_type": "car",
+    "color": "red",
+    "make": "Toyota",
+    "model": "Camry",
+    "first_seen_at": "2026-09-07T10:00:00Z",
+    "last_seen_at": "2026-09-07T10:05:00Z",
+    "last_camera_id": "CAM_01",
+    "status": "active",
+    "source": "real"
+  },
+  "GET /api/v1/vehicles/search?plate=ABC": [
+    {
+      "id": "veh_efgh5678",
+      "plate_number": "ABC-1234",
+      "vehicle_type": "car",
+      "color": "red",
+      "make": "Toyota",
+      "model": "Camry",
+      "first_seen_at": "2026-09-07T10:00:00Z",
+      "last_seen_at": "2026-09-07T10:05:00Z",
+      "last_camera_id": "CAM_01",
+      "status": "active",
+      "source": "real"
+    }
+  ],
+  "GET /api/v1/vehicles/{vehicle_id}/trajectory": [
+    {
+      "id": "traj_ijkl9012",
+      "vehicle_id": "veh_efgh5678",
+      "plate_number": "ABC-1234",
+      "camera_id": "CAM_01",
+      "timestamp": "2026-09-07T10:00:00Z",
+      "latitude": 40.7128,
+      "longitude": -74.0060,
+      "sequence_number": 1,
+      "dwell_time": 10.5,
+      "source": "real"
+    },
+    {
+      "id": "traj_xyz9012",
+      "vehicle_id": "veh_efgh5678",
+      "plate_number": "ABC-1234",
+      "camera_id": "CAM_02",
+      "timestamp": "2026-09-07T10:05:00Z",
+      "latitude": 40.7228,
+      "longitude": -74.0160,
+      "sequence_number": 2,
+      "dwell_time": 0.0,
+      "source": "real"
+    }
+  ],
+  "GET /api/v1/vehicles/{vehicle_id}/history": [
+    {
+      "id": "trans_mnop3456",
+      "vehicle_id": "veh_efgh5678",
+      "from_camera_id": "CAM_01",
+      "to_camera_id": "CAM_02",
+      "entered_at": "2026-09-07T10:00:00Z",
+      "exited_at": "2026-09-07T10:05:00Z",
+      "travel_time": 300.0,
+      "distance": 1500.0,
+      "estimated_speed": 45.0,
+      "confidence": 0.95,
+      "impossible_transition": 0,
+      "source": "real"
+    }
+  ],
+  "GET /api/v1/analytics/traffic": {
+    "total_vehicles": 150,
+    "peak_hours": [
+      {
+        "hour": 8,
+        "volume": 120
+      },
+      {
+        "hour": 17,
+        "volume": 145
+      }
+    ],
+    "popular_routes": [
+      {
+        "from": "CAM_01",
+        "to": "CAM_02",
+        "count": 45
+      }
+    ],
+    "traffic_density": {
+      "CAM_01": 50,
+      "CAM_02": 100
+    }
+  },
+  "GET /api/v1/analytics/cameras": {
+    "cameras": {
+      "CAM_01": 50,
+      "CAM_02": 100
+    }
+  },
+  "GET /api/v1/alerts": [
+    {
+      "id": "alert_qrst7890",
+      "vehicle_id": "veh_efgh5678",
+      "camera_id": "CAM_02",
+      "type": "IMPOSSIBLE_TRANSITION",
+      "severity": "HIGH",
+      "message": "Impossible transition detected: 250.0 km/h between CAM_01 and CAM_02",
+      "metadata_json": {},
+      "created_at": "2026-09-07T10:05:00Z",
+      "resolved_at": null,
+      "source": "real"
+    }
+  ]
+}

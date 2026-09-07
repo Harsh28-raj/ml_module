@@ -1,8 +1,11 @@
 import os
+import sys
 import asyncio
 import glob
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 
 # Must import main to register event_bus subscribers!
 import app.main
@@ -76,47 +79,67 @@ async def main():
         "reid_enabled": settings.REID_ENABLED,
     }
     pipeline = MLPipeline(config)
-    processor = VideoProcessor(pipeline)
+    processor = VideoProcessor(pipeline, source="real")
 
-    total_frames = 0
-    total_plate_attempts = 0
-    total_plate_obs = 0
-    total_tracks = 0
+    # Global Accumulators
+    stats = {
+        "frames": 0,
+        "tracks": 0,
+        "plate_attempts": 0,
+        "plate_obs": 0,
+        "ocr_attempts": 0,
+        "ocr_successes": 0
+    }
 
-    # Process each video sequentially
-    for i, vid_path in enumerate(real_videos):
+    semaphore = asyncio.Semaphore(2) # Bounded concurrency
+
+    async def process_video_task(i, vid_path):
         camera_id = f"CAM_{i+1:02d}"
-        print(f"\nProcessing {camera_id}: {vid_path}")
         
-        # 3. Upsert Camera
-        async with async_session_maker() as session:
-            await upsert_camera(session, camera_id, f"Real Camera {i+1}")
+        async with semaphore:
+            print(f"\n[START] Processing {camera_id}: {vid_path}")
+            
+            async with async_session_maker() as session:
+                await upsert_camera(session, camera_id, f"Real Camera {i+1}")
 
-        # 4. Process Video
-        result = await processor.process_video(vid_path, camera_id)
-        
-        frames = result.get('frames_processed', 0)
-        tracks = result.get('tracks_processed', 0)
-        plate_attempts = result.get('plate_detection_attempts', 0)
-        ocr_succ = result.get('ocr_successes', 0)
-        
-        total_frames += frames
-        total_tracks += tracks
-        total_plate_attempts += plate_attempts
-        total_plate_obs += ocr_succ
-        
-        print(f"  frames: {frames}")
-        print(f"  tracks: {tracks}")
-        print(f"  plate attempts: {plate_attempts}")
-        print(f"  recognized plates: {ocr_succ}")
+            result = await processor.process_video(vid_path, camera_id)
+            
+            frames = result.get('frames_processed', 0)
+            tracks = result.get('tracks_processed', 0)
+            plate_attempts = result.get('plate_detection_attempts', 0)
+            plate_obs = result.get('plate_observations', 0)
+            ocr_attempts = result.get('ocr_attempts', 0)
+            ocr_succ = result.get('ocr_successes', 0)
+            
+            stats["frames"] += frames
+            stats["tracks"] += tracks
+            stats["plate_attempts"] += plate_attempts
+            stats["plate_obs"] += plate_obs
+            stats["ocr_attempts"] += ocr_attempts
+            stats["ocr_successes"] += ocr_succ
+            
+            print(f"\n[DONE] {camera_id} Diagnostics:")
+            print(f"  Frames processed: {frames}")
+            print(f"  Tracks generated (Active/Finalized): {tracks}")
+            print(f"  Plate crop attempts: {plate_attempts}")
+            print(f"  Valid plate observations (Raw): {plate_obs}")
+            print(f"  OCR attempts: {ocr_attempts}")
+            print(f"  OCR successes (Accepted): {ocr_succ}")
+            print(f"  Rejection Rate: {((plate_attempts - ocr_succ)/max(1, plate_attempts))*100:.1f}%")
+
+    # 3. Process Concurrently
+    tasks = [process_video_task(i, path) for i, path in enumerate(real_videos)]
+    await asyncio.gather(*tasks)
 
     print("\n" + "=" * 40)
-    print("TOTAL")
-    print(f"videos: {len(real_videos)}")
-    print(f"frames processed: {total_frames}")
-    print(f"unique tracks: {total_tracks}")
-    print(f"plate attempts: {total_plate_attempts}")
-    print(f"OCR successes: {total_plate_obs}")
+    print("TOTAL INGESTION DIAGNOSTICS")
+    print(f"Videos processed: {len(real_videos)}")
+    print(f"Total frames: {stats['frames']}")
+    print(f"Total unique tracks: {stats['tracks']}")
+    print(f"Total plate detection attempts: {stats['plate_attempts']}")
+    print(f"Total plate observations: {stats['plate_obs']}")
+    print(f"Total OCR attempts: {stats['ocr_attempts']}")
+    print(f"Total OCR successes: {stats['ocr_successes']}")
     print("=" * 40)
 
 if __name__ == "__main__":

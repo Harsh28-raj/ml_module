@@ -91,6 +91,8 @@ async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get
 
         point_data = {
             "id": ev.id,
+            "vehicle_id": vehicle.id,
+            "plate_number": vehicle.plate_number,
             "sequence": ev.sequence_number,
             "camera_id": ev.camera_id,
             "latitude": lat,

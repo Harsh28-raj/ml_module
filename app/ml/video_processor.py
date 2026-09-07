@@ -15,8 +15,10 @@ class VideoProcessor:
         process_fps: int = None,
         process_every_frame: bool = None,
         max_frames: int = None,
+        source: str = "real",
     ):
         self.pipeline = ml_pipeline
+        self.source = source
         # `is not None` rather than `or`: 0 is a meaningful value for these and
         # would otherwise silently fall back to the setting.
         self.process_fps = (
@@ -437,7 +439,8 @@ class VideoProcessor:
             "timestamp": timestamp,
             "vehicle": {**extracted_id['vehicle'], "bbox": [vx1, vy1, vx2, vy2], "color": None, "make": None, "model": None},
             "plate": plate_info,
-            "reid": extracted_id['reid']
+            "reid": extracted_id['reid'],
+            "source": self.source
         }
         
         # Publish to the unified backend systems

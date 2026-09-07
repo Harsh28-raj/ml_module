@@ -61,7 +61,8 @@ class TrajectoryEngine:
             longitude=lng,
             timestamp=timestamp,
             sequence_number=new_sequence,
-            dwell_time=0.0
+            dwell_time=0.0,
+            source=detection.get('source', 'real')
         )
         session.add(new_event)
         
@@ -84,7 +85,8 @@ class TrajectoryEngine:
                 distance=dist_meters,
                 estimated_speed=speed_kmh,
                 impossible_transition=impossible,
-                confidence=1.0 if impossible == 0 else 0.0
+                confidence=1.0 if impossible == 0 else 0.0,
+                source=detection.get('source', 'real')
             )
             session.add(transition)
             

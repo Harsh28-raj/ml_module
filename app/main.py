@@ -195,7 +195,8 @@ async def process_video_endpoint(
     file: UploadFile = File(...),
     camera_id: str = Query("CAM_01"),
     process_every_frame: bool | None = Query(None),
-    max_frames: int | None = Query(None, ge=0)
+    max_frames: int | None = Query(None, ge=0),
+    source: str = Query("real")
 ):
     if not ml_pipeline:
         raise HTTPException(status_code=503, detail="Pipeline not initialized")
@@ -219,6 +220,7 @@ async def process_video_endpoint(
         process_fps=settings.VIDEO_PROCESS_FPS,
         process_every_frame=process_every_frame,
         max_frames=max_frames,
+        source=source
     )
     
     async def run_processor():
