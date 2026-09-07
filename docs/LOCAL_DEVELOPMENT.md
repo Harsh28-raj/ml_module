@@ -42,3 +42,17 @@ If you suspect missing routes, you can programmatically verify that all routers 
 ```bash
 python -c "import requests; print(list(requests.get('http://127.0.0.1:8000/openapi.json').json()['paths'].keys()))"
 ```
+
+### 6. Video Processing Environment
+
+Video processing is configured through `.env` and is shared by the API, scripts, and tests:
+
+```dotenv
+# true processes every source frame; false samples at PROCESS_FPS
+PROCESS_EVERY_FRAME=true
+PROCESS_FPS=5
+# 0 processes the complete video; a positive value caps processed frames
+MAX_FRAMES=0
+```
+
+The video endpoint uses these values by default. Its `process_every_frame` and `max_frames` query parameters can override them for a single request.

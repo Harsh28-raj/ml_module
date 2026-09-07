@@ -1,6 +1,7 @@
 import sys
 import time
 import requests
+from app.config import settings
 
 API_URL = "http://127.0.0.1:8001/api/v1/ml/process-video"
 VIDEO_PATH = "WhatsApp Video 2026-09-05 at 12.40.14 PM (1).mp4"
@@ -20,7 +21,11 @@ def run_test():
     
     with open(VIDEO_PATH, "rb") as f:
         files = {"file": (VIDEO_PATH, f, "video/mp4")}
-        params = {"camera_id": CAMERA_ID, "process_every_frame": "true"}
+        params = {
+            "camera_id": CAMERA_ID,
+            "process_every_frame": str(settings.PROCESS_EVERY_FRAME).lower(),
+            "max_frames": settings.MAX_FRAMES,
+        }
         
         try:
             response = requests.post(API_URL, params=params, files=files)

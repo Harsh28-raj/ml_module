@@ -36,4 +36,12 @@ class AnalyticsEngine:
             "cameras": cameras
         }
 
+    async def get_camera_counts(self, session: AsyncSession) -> Dict[str, int]:
+        result = await session.execute(
+            select(Detection.camera_id, func.count(Detection.id))
+            .where(Detection.camera_id.is_not(None))
+            .group_by(Detection.camera_id)
+        )
+        return {camera_id: count for camera_id, count in result.all()}
+
 analytics_engine = AnalyticsEngine()

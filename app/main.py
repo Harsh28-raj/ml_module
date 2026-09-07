@@ -127,7 +127,8 @@ async def process_video_endpoint(
     background_tasks: BackgroundTasks,
     file: UploadFile = File(...),
     camera_id: str = Query("CAM_01"),
-    process_every_frame: bool = Query(False)
+    process_every_frame: bool | None = Query(None),
+    max_frames: int = Query(None, ge=0)
 ):
     if not ml_pipeline:
         raise HTTPException(status_code=503, detail="Pipeline not initialized")
@@ -143,7 +144,12 @@ async def process_video_endpoint(
         raise HTTPException(status_code=500, detail="Failed to save video file")
 
     from app.ml.video_processor import VideoProcessor
-    processor = VideoProcessor(ml_pipeline, process_fps=5, process_every_frame=process_every_frame)
+    processor = VideoProcessor(
+        ml_pipeline,
+        process_fps=settings.PROCESS_FPS,
+        process_every_frame=process_every_frame,
+        max_frames=max_frames,
+    )
     
     try:
         results = await processor.process_video(temp_path, camera_id)

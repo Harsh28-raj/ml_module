@@ -3,12 +3,22 @@ import asyncio
 import uuid
 from datetime import datetime, timezone
 from typing import Dict, Any, List
+from app.config import settings
 
 class VideoProcessor:
-    def __init__(self, ml_pipeline, process_fps: int = 5, process_every_frame: bool = False):
+    def __init__(
+        self,
+        ml_pipeline,
+        process_fps: int = None,
+        process_every_frame: bool = None,
+        max_frames: int = None,
+    ):
         self.pipeline = ml_pipeline
-        self.process_fps = process_fps
-        self.process_every_frame = process_every_frame
+        self.process_fps = process_fps if process_fps is not None else settings.PROCESS_FPS
+        self.process_every_frame = (
+            process_every_frame if process_every_frame is not None else settings.PROCESS_EVERY_FRAME
+        )
+        self.max_frames = max_frames if max_frames is not None else settings.MAX_FRAMES
         
         self.plate_detection_attempts = 0
         self.plate_observations = 0
@@ -47,6 +57,9 @@ class VideoProcessor:
                 
             if frame_idx % frame_skip != 0:
                 continue
+
+            if self.max_frames > 0 and frames_processed >= self.max_frames:
+                break
                 
             frames_processed += 1
                 

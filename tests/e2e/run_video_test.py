@@ -2,6 +2,7 @@ import asyncio
 import logging
 from app.ml.pipeline import MLPipeline
 from app.ml.video_processor import VideoProcessor
+from app.config import settings
 import json
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -43,7 +44,7 @@ async def run():
         pipeline = MLPipeline(config)
     
     print("Processing dummy video...")
-    processor = VideoProcessor(pipeline, process_fps=10)
+    processor = VideoProcessor(pipeline)
     results = await processor.process_video("tests/dummy_video.mp4", "TEST_CAM")
     
     print(f"\nFinal Finalized Tracks Processed: {len(results)}")

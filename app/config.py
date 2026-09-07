@@ -21,6 +21,11 @@ class Settings(BaseSettings):
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "true").lower() == "true"
     TRACKING_ENABLED: bool = os.getenv("TRACKING_ENABLED", "true").lower() == "true"
     REID_ENABLED: bool = os.getenv("REID_ENABLED", "true").lower() == "true"
+
+    # Video processing. MAX_FRAMES=0 means process until the video ends.
+    PROCESS_EVERY_FRAME: bool = os.getenv("PROCESS_EVERY_FRAME", "true").lower() == "true"
+    PROCESS_FPS: int = int(os.getenv("PROCESS_FPS", 5))
+    MAX_FRAMES: int = int(os.getenv("MAX_FRAMES", 0))
     
     class Config:
         env_file = ".env"

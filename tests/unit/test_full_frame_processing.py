@@ -4,6 +4,7 @@ import numpy as np
 from app.ml.video_processor import VideoProcessor
 from app.ml.pipeline import MLPipeline
 import cv2
+from app.config import settings
 
 class MockVideoCapture:
     def __init__(self, frame_count, vehicles_per_frame):
@@ -30,6 +31,7 @@ class MockVideoCapture:
     def release(self):
         pass
 
+@pytest.fixture
 def mock_pipeline():
     pipeline = MagicMock(spec=MLPipeline)
     pipeline.track_observation_buffer = MagicMock()
@@ -121,7 +123,11 @@ async def test_process_skip_frame(mock_pipeline):
             "ocr_confidence": 0.8
         }
         
-        processor = VideoProcessor(mock_pipeline, process_fps=5, process_every_frame=False)
+        processor = VideoProcessor(
+            mock_pipeline,
+            process_fps=settings.PROCESS_FPS,
+            process_every_frame=False,
+        )
         processor._finalize_track = MagicMock(return_value={"track_id": "track_1"})
         
         result = await processor.process_video(video_path, "CAM1")
@@ -133,6 +139,19 @@ async def test_process_skip_frame(mock_pipeline):
         # So plate_detection_attempts will be 0 in this specific test because it happens inside _finalize_track.
         # That's expected for this mock.
         assert result["plate_detection_attempts"] == 0
+
+@pytest.mark.asyncio
+async def test_max_frames_limits_processed_frames(mock_pipeline):
+    mock_cap = MockVideoCapture(240, 1)
+
+    with patch("cv2.VideoCapture", return_value=mock_cap):
+        mock_pipeline.detect_and_track_with_lost.return_value = ([], [])
+        processor = VideoProcessor(mock_pipeline, process_every_frame=True, max_frames=7)
+
+        result = await processor.process_video("dummy.mp4", "CAM1")
+
+        assert result["frames_total"] == 240
+        assert result["frames_processed"] == 7
 
 if __name__ == "__main__":
     import asyncio

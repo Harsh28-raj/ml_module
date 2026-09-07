@@ -85,7 +85,7 @@ def test_full_video_mocked():
     pipeline.ocr = MockOCR()
     
     from app.ml.video_processor import VideoProcessor
-    processor = VideoProcessor(pipeline, process_fps=30, process_every_frame=True)
+    processor = VideoProcessor(pipeline, process_every_frame=True)
     
     # We can mock cv2.VideoCapture to yield 100 frames
     class MockCap:
