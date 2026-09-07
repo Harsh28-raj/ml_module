@@ -51,7 +51,6 @@ async def on_vehicle_observation(data):
         session.add(detection_obj)
         await session.commit()
         
-        await analytics_engine.record_detection(session, data)
         await alert_engine.check_detection(session, data, vehicle_id)
         
         transition = await trajectory_engine.update_trajectory(session, vehicle_id, data)
