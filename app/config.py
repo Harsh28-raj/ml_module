@@ -14,6 +14,8 @@ class Settings(BaseSettings):
         "postgresql+asyncpg://postgres:postgres@localhost:5432/anpr"
     )
     REDIS_URL: str = os.getenv("REDIS_URL", "redis://localhost:6379/0")
+    UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
+    UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
     
     # ML Config
     DEVICE: str = os.getenv("DEVICE", "auto")
@@ -22,12 +24,25 @@ class Settings(BaseSettings):
     TRACKING_ENABLED: bool = os.getenv("TRACKING_ENABLED", "true").lower() == "true"
     REID_ENABLED: bool = os.getenv("REID_ENABLED", "true").lower() == "true"
 
-    # Video processing. MAX_FRAMES=0 means process until the video ends.
+    # Video processing. Sampling rate lives in VIDEO_PROCESS_FPS below.
+    # MAX_FRAMES=0 means process until the video ends.
     PROCESS_EVERY_FRAME: bool = os.getenv("PROCESS_EVERY_FRAME", "true").lower() == "true"
-    PROCESS_FPS: int = int(os.getenv("PROCESS_FPS", 5))
     MAX_FRAMES: int = int(os.getenv("MAX_FRAMES", 0))
+    
+    # Data Mode
+    DATA_MODE: str = os.getenv("DATA_MODE", "real") # "real", "demo", "hybrid"
+    # Video Optimization & Real-Time Event Thresholds
+    VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 2))
+    PLATE_CHECK_INTERVAL_SECONDS: float = float(os.getenv("PLATE_CHECK_INTERVAL_SECONDS", 1.0))
+    MAX_OCR_ATTEMPTS_PER_TRACK: int = int(os.getenv("MAX_OCR_ATTEMPTS_PER_TRACK", 2))
+    RELIABLE_PLATE_CONF: float = float(os.getenv("RELIABLE_PLATE_CONF", 0.75))
+    SEARCH_MATCH_COOLDOWN_SECONDS: float = float(os.getenv("SEARCH_MATCH_COOLDOWN_SECONDS", 2.0))
     
     class Config:
         env_file = ".env"
+        # Ignore unknown keys rather than failing to construct Settings. Every
+        # developer keeps their own .env and keys outlive the code that read
+        # them; without this, one stale line stops the service from starting.
+        extra = "ignore"
 
 settings = Settings()

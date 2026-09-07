@@ -48,9 +48,9 @@ python -c "import requests; print(list(requests.get('http://127.0.0.1:8000/opena
 Video processing is configured through `.env` and is shared by the API, scripts, and tests:
 
 ```dotenv
-# true processes every source frame; false samples at PROCESS_FPS
+# true processes every source frame; false samples at VIDEO_PROCESS_FPS
 PROCESS_EVERY_FRAME=true
-PROCESS_FPS=5
+VIDEO_PROCESS_FPS=2
 # 0 processes the complete video; a positive value caps processed frames
 MAX_FRAMES=0
 ```

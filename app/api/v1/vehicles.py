@@ -9,11 +9,29 @@ from pydantic import BaseModel
 
 router = APIRouter(tags=["vehicles"])
 
+from app.services.search import search_manager
+import asyncio
+from fastapi import BackgroundTasks
+
 # Note: Search routes go before /{vehicle_id} to avoid matching
 @router.get("/api/v1/search/vehicles")
-async def search_vehicles(plate: str, db: AsyncSession = Depends(get_db)):
+async def search_vehicles(plate: str, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+    # 1. Add to ActiveSearchManager for live events (auto-remove after 10 mins)
+    search_manager.add_target(plate)
+    
+    def remove_after_delay():
+        search_manager.remove_target(plate)
+        
+    async def delayed_remove():
+        await asyncio.sleep(600)  # 10 minutes live subscription
+        remove_after_delay()
+        
+    background_tasks.add_task(delayed_remove)
+    
+    # 2. Query historical data from DB
     result = await db.execute(select(Vehicle).where(Vehicle.plate_number.ilike(f"%{plate}%")))
     vehicles = result.scalars().all()
+    
     return vehicles
 
 @router.get("/api/v1/vehicles")
