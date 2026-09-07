@@ -26,13 +26,14 @@ DEMO_CAMERAS = [
 ]
 
 VEHICLE_TYPES = ["car", "motorcycle", "bus", "truck"]
-PLATE_PREFIXES = ["UP32", "UP14", "DL01", "MH12", "HR26"]
+REAL_PLATES = [
+    'CH01AA5566', 'DL1PAB1122', 'DL8CAF5031', 'UP16OF8031', 
+    'DL01XY9999', 'UK07AB1234', 'HR26GH8765', 'UK07JK3344', 
+    'UK07CD5678', 'UP14EF4321'
+]
 
 def generate_plate():
-    prefix = random.choice(PLATE_PREFIXES)
-    chars = "".join(random.choices("ABCDEFGHIJKLMNOPQRSTUVWXYZ", k=2))
-    nums = "".join(random.choices("0123456789", k=4))
-    return f"{prefix}{chars}{nums}"
+    return random.choice(REAL_PLATES)
 
 def generate_noisy_plate(actual_plate):
     swaps = {'B': '8', '8': 'B', 'D': '0', '0': 'D', 'Z': '2', '2': 'Z', 'I': '1', '1': 'I'}
