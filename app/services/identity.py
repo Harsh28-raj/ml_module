@@ -33,6 +33,21 @@ class IdentityEngine:
             )
             best_vid = result.scalar_one_or_none()
             if best_vid:
+                if plate and plate_conf > 0.3:
+                    # Check if incoming confidence is the highest seen so far for this vehicle
+                    max_conf_result = await session.execute(
+                        select(func.max(Detection.plate_confidence))
+                        .where(Detection.vehicle_id == best_vid)
+                    )
+                    max_conf = max_conf_result.scalar_one_or_none() or 0.0
+                    
+                    if plate_conf > max_conf:
+                        v_result = await session.execute(select(Vehicle).where(Vehicle.id == best_vid))
+                        vehicle = v_result.scalar_one_or_none()
+                        if vehicle:
+                            vehicle.plate_number = plate
+                            await session.commit()
+                            
                 return best_vid, 'MATCH'
 
         # 3. No strong match, create new identity

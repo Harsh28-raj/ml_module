@@ -35,7 +35,9 @@ jobs:
             # prompt. The workflow's own token is passed in instead: it is
             # scoped to this repository and expires when the job ends, so no
             # long-lived credential is left on the box.
-            git pull "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" main
+            git fetch "https://x-access-token:${GH_TOKEN}@github.com/${GH_REPO}.git" main
+            git reset --hard FETCH_HEAD
+            git clean -fd
 
             source venv/bin/activate
 
