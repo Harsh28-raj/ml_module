@@ -1,76 +1,72 @@
 import asyncio
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy import func
 import sys
 import os
+import json
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy import select, func, text
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+from app.config import settings
+from app.database.models import (
+    Camera, Vehicle, Detection, TrajectoryEvent, CameraTransition, Alert, VehicleEmbedding
+)
 
-from app.database.database import async_session_maker
-from app.database.models import Camera, Vehicle, Detection, VehicleEmbedding, TrajectoryEvent, CameraTransition, Alert
+engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True)
+async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
-async def count_by_source(session: AsyncSession, model, name: str):
-    real_count = await session.execute(select(func.count(model.id)).where(model.source == 'real'))
-    demo_count = await session.execute(select(func.count(model.id)).where(model.source == 'demo'))
-    print(f"{name:<20} | Real: {real_count.scalar() or 0:<6} | Demo: {demo_count.scalar() or 0:<6}")
+async def print_counts(session, model, name):
+    res_real = await session.execute(select(func.count(model.id)).where(model.source == 'real'))
+    real_count = res_real.scalar_one()
+    
+    res_demo = await session.execute(select(func.count(model.id)).where(model.source == 'demo'))
+    demo_count = res_demo.scalar_one()
+    
+    print(f"{name:<20} | REAL: {real_count:<5} | DEMO: {demo_count:<5}")
 
 async def verify():
-    print("="*50)
-    print("DATABASE VERIFICATION REPORT")
-    print("="*50)
-    
-    async with async_session_maker() as session:
-        print("\n1. Record Counts by Source")
-        print("-" * 50)
-        await count_by_source(session, Camera, "Cameras")
-        await count_by_source(session, Vehicle, "Vehicles")
-        await count_by_source(session, Detection, "Detections")
-        await count_by_source(session, TrajectoryEvent, "TrajectoryEvents")
-        await count_by_source(session, CameraTransition, "CameraTransitions")
-        await count_by_source(session, Alert, "Alerts")
+    async with async_session() as session:
+        print("========================================")
+        print("DATABASE COUNTS BY SOURCE")
+        print("========================================")
+        await print_counts(session, Camera, "Cameras")
+        await print_counts(session, Vehicle, "Vehicles")
+        await print_counts(session, Detection, "Detections")
+        await print_counts(session, TrajectoryEvent, "Trajectory Events")
+        await print_counts(session, CameraTransition, "Camera Transitions")
+        await print_counts(session, Alert, "Alerts")
+        await print_counts(session, VehicleEmbedding, "Vehicle Embeddings")
 
-        print("\n2. Orphaned Data Checks")
-        print("-" * 50)
+        print("\n========================================")
+        print("SPECIAL UP16OF8031 VERIFICATION")
+        print("========================================")
+        v_res = await session.execute(select(Vehicle).where(Vehicle.plate_number == 'UP16OF8031', Vehicle.source == 'demo'))
+        veh = v_res.scalar_one_or_none()
         
-        # Orphaned Detections (Detection -> Vehicle)
-        result = await session.execute(
-            select(func.count(Detection.id))
-            .outerjoin(Vehicle, Detection.vehicle_id == Vehicle.id)
-            .where(Vehicle.id == None)
-            .where(Detection.vehicle_id != None)
-        )
-        orphaned_detections = result.scalar() or 0
-        print(f"Orphaned Detections (invalid vehicle_id)    : {orphaned_detections}")
-
-        # Orphaned Trajectories
-        result = await session.execute(
-            select(func.count(TrajectoryEvent.id))
-            .outerjoin(Vehicle, TrajectoryEvent.vehicle_id == Vehicle.id)
-            .where(Vehicle.id == None)
-        )
-        orphaned_trajectories = result.scalar() or 0
-        print(f"Orphaned TrajectoryEvents (invalid vehicle) : {orphaned_trajectories}")
-
-        # Orphaned Transitions
-        result = await session.execute(
-            select(func.count(CameraTransition.id))
-            .outerjoin(Vehicle, CameraTransition.vehicle_id == Vehicle.id)
-            .where(Vehicle.id == None)
-        )
-        orphaned_transitions = result.scalar() or 0
-        print(f"Orphaned CameraTransitions (invalid vehicle): {orphaned_transitions}")
-
-        print("\n3. Impossible Transitions (SIH Verification)")
-        print("-" * 50)
-        result = await session.execute(
-            select(func.count(CameraTransition.id))
-            .where(CameraTransition.impossible_transition == 1)
-        )
-        impossible = result.scalar() or 0
-        print(f"Impossible Transitions Flagged (>200 km/h)  : {impossible}")
+        if not veh:
+            print("ERROR: UP16OF8031 demo vehicle not found!")
+            return
+            
+        print(f"vehicle_id   : {veh.id}")
+        print(f"plate_number : {veh.plate_number}")
+        print(f"source       : {veh.source}")
         
-    print("\n" + "="*50)
+        t_res = await session.execute(
+            select(TrajectoryEvent)
+            .where(TrajectoryEvent.vehicle_id == veh.id)
+            .order_by(TrajectoryEvent.sequence_number.asc())
+        )
+        trajs = t_res.scalars().all()
+        print(f"trajectory_count : {len(trajs)}")
+        
+        print("Trajectory Points:")
+        coords = []
+        for t in trajs:
+            print(f"  Seq {t.sequence_number}: {t.camera_id} @ {t.timestamp} | {t.latitude},{t.longitude}")
+            coords.append([t.longitude, t.latitude])
+            
+        print("\nExpected GeoJSON:")
+        print(json.dumps(coords))
 
 if __name__ == "__main__":
     asyncio.run(verify())

@@ -1,243 +1,367 @@
-import os
-import sys
 import asyncio
-import uuid
+import sys
+import os
 import random
-from datetime import datetime, timezone, timedelta
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.future import select
-from sqlalchemy import delete, func, text
+from datetime import datetime, timedelta, timezone
+from sqlalchemy.ext.asyncio import create_async_engine, AsyncSession
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy import delete, select
+import math
 
-import app.main # Ensures DB and settings are loaded
-from app.database.database import async_session_maker
-from app.database.models import Camera, Vehicle, Detection, TrajectoryEvent, CameraTransition, Alert
-
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
 from app.config import settings
+from app.database.models import (
+    Camera, Vehicle, Detection, TrajectoryEvent, CameraTransition, Alert
+)
 
-DEMO_CAMERAS = [
-    {"id": "DEMO_CAM_01", "name": "Hazratganj Crossing", "lat": 26.850000, "lng": 80.949999},
-    {"id": "DEMO_CAM_02", "name": "Charbagh Station", "lat": 26.833333, "lng": 80.916666},
-    {"id": "DEMO_CAM_03", "name": "Gomti Nagar", "lat": 26.866667, "lng": 81.000000},
-    {"id": "DEMO_CAM_04", "name": "Aminabad Market", "lat": 26.841667, "lng": 80.933333},
-    {"id": "DEMO_CAM_05", "name": "Alambagh Bus Stand", "lat": 26.816667, "lng": 80.900000},
-    {"id": "DEMO_CAM_06", "name": "Indira Nagar", "lat": 26.883333, "lng": 80.983333},
-    {"id": "DEMO_CAM_07", "name": "Mahanagar", "lat": 26.875000, "lng": 80.950000},
-    {"id": "DEMO_CAM_08", "name": "Airport Road", "lat": 26.766667, "lng": 80.883333},
+engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True)
+async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+CAMERAS_DATA = [
+    {"camera_id": "CAM_01", "name": "Delhi Demo Camera 01", "lat": 28.7041, "lng": 77.1025},
+    {"camera_id": "CAM_02", "name": "Delhi Demo Camera 02", "lat": 28.6950, "lng": 77.1150},
+    {"camera_id": "CAM_03", "name": "Delhi Demo Camera 03", "lat": 28.6823, "lng": 77.1325},
+    {"camera_id": "CAM_04", "name": "Delhi Demo Camera 04", "lat": 28.6665, "lng": 77.1516},
+    {"camera_id": "CAM_05", "name": "Delhi Demo Camera 05", "lat": 28.6519, "lng": 77.1672},
+    {"camera_id": "CAM_06", "name": "Delhi Demo Camera 06", "lat": 28.6650, "lng": 77.1810},
+    {"camera_id": "CAM_07", "name": "Delhi Demo Camera 07", "lat": 28.6810, "lng": 77.1700},
+    {"camera_id": "CAM_08", "name": "Delhi Demo Camera 08", "lat": 28.6970, "lng": 77.1550},
 ]
 
-VEHICLE_TYPES = ["car", "motorcycle", "bus", "truck"]
-REAL_PLATES = [
-    'CH01AA5566', 'DL1PAB1122', 'DL8CAF5031', 'UP16OF8031', 
-    'DL01XY9999', 'UK07AB1234', 'HR26GH8765', 'UK07JK3344', 
-    'UK07CD5678', 'UP14EF4321'
+INDIAN_PLATES = [
+    "DL01AB1234", "DL03CD4521", "UP32XY7812", "HR26MN4421", "DL07PQ9182", 
+    "UP14KL5520", "HR12AB7319", "DL05ZX2847", "UP16RT6402", "DL02CD5678",
+    "DL03EF9012", "UP16GH3456", "UP32JK7890", "HR26LM1234", "HR12NP5678",
+    "MH01AB1234", "KA05JK5678", "TS09CD9012", "GJ01XY3456", "RJ14PQ7890",
+    "PB02AB1111", "CH01CD2222", "UK07EF3333", "MP04GH4444", "TN09JK5555",
+    "KL01LM6666", "AP09NP7777", "WB02QR8888", "OD02ST9999", "JH01UV0000",
+    "CG04WX1111", "BR01YZ2222", "AS01AB3333", "HP03CD4444", "JK02EF5555",
+    "TR01GH6666", "ML05JK7777", "NL01LM8888", "MZ01NP9999", "SK01QR0000",
+    "GA01ST1111", "PY01UV2222", "AN01WX3333", "CH02YZ4444", "DD03AB5555",
+    "DN09CD6666", "LD01EF7777", "MH02GH8888", "KA01JK9999"
 ]
 
-def generate_plate():
-    return random.choice(REAL_PLATES)
+VEHICLE_TYPES = ["car", "motorcycle", "truck", "bus"]
+VEHICLE_WEIGHTS = [0.60, 0.20, 0.10, 0.10]
+COLORS = ["white", "black", "silver", "grey", "red", "blue", "brown"]
 
-def generate_noisy_plate(actual_plate):
-    swaps = {'B': '8', '8': 'B', 'D': '0', '0': 'D', 'Z': '2', '2': 'Z', 'I': '1', '1': 'I'}
-    noisy = list(actual_plate)
-    idx = random.randint(0, len(noisy)-1)
-    if noisy[idx] in swaps:
-        noisy[idx] = swaps[noisy[idx]]
-    else:
-        noisy[idx] = random.choice("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
-    return "".join(noisy)
+def haversine_distance(lat1, lon1, lat2, lon2):
+    R = 6371.0
+    lat1_rad, lon1_rad = math.radians(lat1), math.radians(lon1)
+    lat2_rad, lon2_rad = math.radians(lat2), math.radians(lon2)
+    dlat = lat2_rad - lat1_rad
+    dlon = lon2_rad - lon1_rad
+    a = math.sin(dlat / 2)**2 + math.cos(lat1_rad) * math.cos(lat2_rad) * math.sin(dlon / 2)**2
+    c = 2 * math.atan2(math.sqrt(a), math.sqrt(1 - a))
+    return R * c
 
-async def clear_demo_data():
-    print("Clearing demo data...")
-    async with async_session_maker() as session:
-        # Delete Alerts
-        await session.execute(delete(Alert).where(Alert.source == 'demo'))
-        # Delete Transitions
-        await session.execute(delete(CameraTransition).where(CameraTransition.source == 'demo'))
-        # Delete TrajectoryEvents
-        await session.execute(delete(TrajectoryEvent).where(TrajectoryEvent.source == 'demo'))
-        # Delete Embeddings
-        await session.execute(text("DELETE FROM vehicle_embeddings WHERE vehicle_id IN (SELECT id FROM vehicles WHERE source = 'demo')"))
-        # Delete Detections
-        await session.execute(delete(Detection).where(Detection.source == 'demo'))
-        # Delete Vehicles
-        await session.execute(delete(Vehicle).where(Vehicle.source == 'demo'))
-        # Delete Cameras
-        await session.execute(delete(Camera).where(Camera.source == 'demo'))
-        
-        await session.commit()
+async def clear_demo_data(session):
+    print("Clearing existing demo data...")
+    # Delete in dependency order
+    await session.execute(delete(Alert).where(Alert.source == 'demo'))
+    await session.execute(delete(CameraTransition).where(CameraTransition.source == 'demo'))
+    await session.execute(delete(TrajectoryEvent).where(TrajectoryEvent.source == 'demo'))
+    await session.execute(delete(Detection).where(Detection.source == 'demo'))
+    await session.execute(delete(Vehicle).where(Vehicle.source == 'demo'))
+    await session.execute(delete(Camera).where(Camera.source == 'demo'))
+    await session.commit()
     print("Demo data cleared.")
 
-async def seed_demo_data():
+async def seed_demo_data(session):
     print("Seeding demo data...")
-    async with async_session_maker() as session:
-        # 1. Seed Cameras
-        for c in DEMO_CAMERAS:
-            cam = await session.scalar(select(Camera).where(Camera.camera_id == c["id"], Camera.source == 'demo'))
-            if not cam:
-                cam = Camera(
-                    id=f"demo_cam_{c['id']}",
-                    camera_id=c["id"],
-                    name=f"[DEMO] {c['name']}",
-                    latitude=c["lat"],
-                    longitude=c["lng"],
-                    location="Demo Location",
-                    status="online",
-                    source="demo"
-                )
-                session.add(cam)
-        await session.commit()
-
-        # 2. Seed Vehicles
-        num_vehicles = random.randint(50, 100)
-        now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    
+    # 1. Cameras
+    for c in CAMERAS_DATA:
+        res = await session.execute(select(Camera).where(Camera.camera_id == c["camera_id"]))
+        existing_cam = res.scalar_one_or_none()
         
-        for i in range(num_vehicles):
-            vid = f"demo_veh_{uuid.uuid4().hex[:8]}"
-            plate = generate_plate()
-            vtype = random.choice(VEHICLE_TYPES)
-            
-            start_time = now - timedelta(minutes=random.randint(60, 240))
-            num_transitions = random.randint(2, 6)
-            
-            vehicle = Vehicle(
-                id=vid,
-                plate_number=plate,
-                vehicle_type=vtype,
-                first_seen_at=start_time,
-                last_seen_at=start_time,
+        if existing_cam:
+            existing_cam.latitude = c["lat"]
+            existing_cam.longitude = c["lng"]
+            existing_cam.name = c["name"]
+            existing_cam.location = "Delhi"
+            # we do not change its source
+        else:
+            cam = Camera(
+                id=c["camera_id"],
+                camera_id=c["camera_id"],
+                name=c["name"],
+                latitude=c["lat"],
+                longitude=c["lng"],
+                location="Delhi",
+                status="online",
                 source="demo"
             )
-            session.add(vehicle)
+            session.add(cam)
             
-            current_time = start_time
-            prev_cam = None
+    await session.commit()
+
+    # 2. Vehicles
+    random.seed(42)  # Deterministic
+    
+    vehicles_data = []
+    
+    # Target Special Vehicle
+    veh_target = Vehicle(
+        id="veh_demo_up16of8031",
+        plate_number="UP16OF8031",
+        vehicle_type="car",
+        color="white",
+        make="Hyundai",
+        model="Creta",
+        status="active",
+        source="demo",
+        first_seen_at=now - timedelta(days=1),
+        last_seen_at=now
+    )
+    vehicles_data.append(veh_target)
+    
+    for i, plate in enumerate(INDIAN_PLATES[:49]):
+        vtype = random.choices(VEHICLE_TYPES, VEHICLE_WEIGHTS)[0]
+        vcolor = random.choice(COLORS)
+        veh = Vehicle(
+            id=f"veh_demo_{str(i+1).zfill(3)}",
+            plate_number=plate,
+            vehicle_type=vtype,
+            color=vcolor,
+            status="active",
+            source="demo",
+            first_seen_at=now - timedelta(days=random.randint(1, 5)),
+            last_seen_at=now
+        )
+        vehicles_data.append(veh)
+
+    session.add_all(vehicles_data)
+    await session.commit()
+
+    # 3. Special Trajectory for UP16OF8031
+    target_route = [
+        {"cam": "CAM_01", "lat": 28.7041, "lng": 77.1025, "ts": "2026-09-07T16:05:00Z", "dwell": 10.5},
+        {"cam": "CAM_02", "lat": 28.6950, "lng": 77.1150, "ts": "2026-09-07T16:09:00Z", "dwell": 18.2},
+        {"cam": "CAM_03", "lat": 28.6823, "lng": 77.1325, "ts": "2026-09-07T16:14:00Z", "dwell": 12.8},
+        {"cam": "CAM_04", "lat": 28.6665, "lng": 77.1516, "ts": "2026-09-07T16:19:00Z", "dwell": 22.1},
+        {"cam": "CAM_05", "lat": 28.6519, "lng": 77.1672, "ts": "2026-09-07T16:24:00Z", "dwell": 15.4},
+    ]
+
+    for i, step in enumerate(target_route):
+        ts = datetime.fromisoformat(step["ts"].replace('Z', '+00:00'))
+        
+        # Add 1 Detection per trajectory point
+        det = Detection(
+            id=f"det_demo_up16_{i+1}",
+            event_id=f"evt_demo_up16_{i+1}",
+            vehicle_id="veh_demo_up16of8031",
+            camera_id=step["cam"],
+            track_id=f"track_{step['cam']}_{random.randint(100, 999)}",
+            timestamp=ts,
+            frame_id=f"frame_{i*30}",
+            plate_text="UP16OF8031" if i != 2 else "UP16OF803I", # Realistic OCR noise
+            plate_confidence=0.96 if i != 2 else 0.71,
+            vehicle_type="car",
+            vehicle_color="white",
+            detection_confidence=0.95,
+            source="demo",
+            bbox={"x": 100, "y": 100, "w": 50, "h": 20}
+        )
+        session.add(det)
+        
+        traj = TrajectoryEvent(
+            id=f"traj_up16_{str(i+1).zfill(3)}",
+            vehicle_id="veh_demo_up16of8031",
+            camera_id=step["cam"],
+            timestamp=ts,
+            latitude=step["lat"],
+            longitude=step["lng"],
+            sequence_number=i+1,
+            dwell_time=step["dwell"],
+            source="demo"
+        )
+        session.add(traj)
+        
+        if i > 0:
+            prev_step = target_route[i-1]
+            prev_ts = datetime.fromisoformat(prev_step["ts"].replace('Z', '+00:00'))
+            dist = haversine_distance(prev_step["lat"], prev_step["lng"], step["lat"], step["lng"])
+            travel_time_hours = (ts - prev_ts).total_seconds() / 3600.0
+            speed = dist / travel_time_hours if travel_time_hours > 0 else 0
             
-            for seq in range(num_transitions):
-                cam_info = random.choice(DEMO_CAMERAS)
-                cam_id = cam_info["id"]
+            trans = CameraTransition(
+                id=f"trans_up16_{i}",
+                vehicle_id="veh_demo_up16of8031",
+                from_camera_id=prev_step["cam"],
+                to_camera_id=step["cam"],
+                entered_at=prev_ts,
+                exited_at=ts,
+                travel_time=travel_time_hours * 3600,
+                distance=dist,
+                estimated_speed=speed,
+                confidence=0.9,
+                impossible_transition=1 if speed > 160 else 0,
+                source="demo"
+            )
+            session.add(trans)
+
+    # 4. Generate Routes for other 49 vehicles
+    routes = [
+        ["CAM_01", "CAM_02", "CAM_03", "CAM_04"],
+        ["CAM_02", "CAM_05", "CAM_06"],
+        ["CAM_03", "CAM_04", "CAM_07", "CAM_08"],
+        ["CAM_08", "CAM_07", "CAM_05", "CAM_02"],
+        ["CAM_06", "CAM_07", "CAM_08", "CAM_04", "CAM_03", "CAM_02"],
+        ["CAM_01", "CAM_08"]
+    ]
+
+    det_counter = 0
+    traj_counter = 0
+    trans_counter = 0
+    alert_counter = 0
+    
+    for i, veh in enumerate(vehicles_data[1:]): # skip the special one
+        route = random.choice(routes)
+        if i % 3 == 0:
+            route = route[:2] # make some shorter
+            
+        base_ts = now - timedelta(hours=random.randint(2, 48))
+        
+        prev_cam = None
+        prev_lat = None
+        prev_lng = None
+        prev_ts = None
+        
+        for seq, cam_id in enumerate(route):
+            cam_info = next(c for c in CAMERAS_DATA if c["camera_id"] == cam_id)
+            lat, lng = cam_info["lat"], cam_info["lng"]
+            
+            ts = base_ts + timedelta(minutes=seq*random.randint(5, 15))
+            
+            # Impossible transition injection (10% chance)
+            is_impossible = False
+            if seq > 0 and random.random() < 0.10:
+                ts = prev_ts + timedelta(seconds=10) # 10 seconds for a few km = impossible
+                is_impossible = True
                 
-                impossible = random.random() < 0.1
-                if prev_cam and impossible:
-                    current_time += timedelta(seconds=random.randint(10, 50))
-                else:
-                    current_time += timedelta(minutes=random.randint(5, 30))
+            det_counter += 1
+            ocr_text = veh.plate_number
+            ocr_conf = random.uniform(0.70, 0.99)
+            if random.random() < 0.15:
+                ocr_text = ocr_text[:-1] + random.choice(["I", "0", "8", "B", "Z"])
+                ocr_conf = random.uniform(0.45, 0.69)
                 
-                vehicle.last_seen_at = current_time
-                vehicle.last_camera_id = cam_id
-                
-                track_id = f"demo_trk_{uuid.uuid4().hex[:8]}"
-                for d_seq in range(random.randint(3, 5)):
-                    det_time = current_time + timedelta(seconds=d_seq)
-                    is_noisy = random.random() < 0.2
-                    obs_plate = generate_noisy_plate(plate) if is_noisy else plate
-                    obs_conf = random.uniform(0.3, 0.8) if is_noisy else random.uniform(0.85, 0.99)
-                    
-                    detection = Detection(
-                        id=f"demo_det_{uuid.uuid4().hex[:8]}",
-                        event_id=f"demo_evt_{uuid.uuid4().hex[:8]}",
-                        vehicle_id=vid,
-                        camera_id=cam_id,
-                        track_id=track_id,
-                        timestamp=det_time,
-                        frame_id=f"frame_{d_seq}",
-                        plate_text=obs_plate,
-                        plate_confidence=obs_conf,
-                        vehicle_type=vtype,
-                        detection_confidence=random.uniform(0.8, 0.99),
-                        source="demo"
-                    )
-                    session.add(detection)
-                
-                traj = TrajectoryEvent(
-                    id=f"demo_traj_{uuid.uuid4().hex[:8]}",
-                    vehicle_id=vid,
+                # LOW OCR ALERT
+                alert = Alert(
+                    id=f"alert_demo_{alert_counter}",
+                    vehicle_id=veh.id,
                     camera_id=cam_id,
-                    timestamp=current_time,
-                    latitude=cam_info["lat"],
-                    longitude=cam_info["lng"],
-                    sequence_number=seq,
+                    type="LOW_OCR_CONFIDENCE",
+                    severity="warning",
+                    message=f"Low OCR confidence ({ocr_conf:.2f}) for plate {ocr_text}",
                     source="demo"
                 )
-                session.add(traj)
+                session.add(alert)
+                alert_counter += 1
+
+            det = Detection(
+                id=f"det_demo_{str(det_counter).zfill(4)}",
+                event_id=f"evt_demo_{str(det_counter).zfill(4)}",
+                vehicle_id=veh.id,
+                camera_id=cam_id,
+                track_id=f"track_{cam_id}_{random.randint(100, 999)}",
+                timestamp=ts,
+                frame_id=f"frame_{seq*30}",
+                plate_text=ocr_text,
+                plate_confidence=ocr_conf,
+                vehicle_type=veh.vehicle_type,
+                vehicle_color=veh.color,
+                detection_confidence=random.uniform(0.70, 0.99),
+                source="demo",
+                bbox={"x": random.randint(10, 200), "y": random.randint(10, 200), "w": 50, "h": 20}
+            )
+            session.add(det)
+            
+            traj_counter += 1
+            traj = TrajectoryEvent(
+                id=f"traj_demo_{str(traj_counter).zfill(4)}",
+                vehicle_id=veh.id,
+                camera_id=cam_id,
+                timestamp=ts,
+                latitude=lat,
+                longitude=lng,
+                sequence_number=seq+1,
+                dwell_time=random.uniform(5.0, 30.0),
+                source="demo"
+            )
+            session.add(traj)
+            
+            if seq > 0:
+                trans_counter += 1
+                dist = haversine_distance(prev_lat, prev_lng, lat, lng)
+                travel_time_hours = (ts - prev_ts).total_seconds() / 3600.0
+                speed = dist / travel_time_hours if travel_time_hours > 0 else 0
                 
-                if prev_cam:
-                    dist_km = random.uniform(2.0, 15.0)
-                    hours = (current_time - prev_cam["time"]).total_seconds() / 3600.0
-                    speed = dist_km / hours if hours > 0 else 999.0
-                    
-                    is_impossible_bool = 1 if (speed > 160 or impossible) else 0
-                    
-                    trans = CameraTransition(
-                        id=f"demo_trans_{uuid.uuid4().hex[:8]}",
-                        vehicle_id=vid,
-                        from_camera_id=prev_cam["id"],
-                        to_camera_id=cam_id,
-                        entered_at=prev_cam["time"],
-                        exited_at=current_time,
-                        travel_time=hours * 3600,
-                        distance=dist_km,
-                        estimated_speed=speed,
-                        confidence=0.9,
-                        impossible_transition=is_impossible_bool,
+                trans = CameraTransition(
+                    id=f"trans_demo_{str(trans_counter).zfill(4)}",
+                    vehicle_id=veh.id,
+                    from_camera_id=prev_cam,
+                    to_camera_id=cam_id,
+                    entered_at=prev_ts,
+                    exited_at=ts,
+                    travel_time=travel_time_hours * 3600,
+                    distance=dist,
+                    estimated_speed=speed,
+                    confidence=random.uniform(0.7, 0.99),
+                    impossible_transition=1 if (speed > 160 or is_impossible) else 0,
+                    source="demo"
+                )
+                session.add(trans)
+                
+                if trans.impossible_transition == 1:
+                    alert = Alert(
+                        id=f"alert_demo_{alert_counter}",
+                        vehicle_id=veh.id,
+                        camera_id=cam_id,
+                        type="IMPOSSIBLE_TRANSITION",
+                        severity="critical",
+                        message=f"Impossible transition detected. Speed: {speed:.1f} km/h",
+                        metadata_json={"from_camera": prev_cam, "to_camera": cam_id, "speed": speed, "distance": dist},
                         source="demo"
                     )
-                    session.add(trans)
-                    
-                    if is_impossible_bool:
-                        alert = Alert(
-                            id=f"demo_alert_{uuid.uuid4().hex[:8]}",
-                            vehicle_id=vid,
-                            camera_id=cam_id,
-                            type="IMPOSSIBLE_TRANSITION",
-                            severity="HIGH",
-                            message=f"Vehicle {plate} travelled suspiciously fast ({speed:.0f} km/h).",
-                            source="demo"
-                        )
-                        session.add(alert)
+                    session.add(alert)
+                    alert_counter += 1
 
-                prev_cam = {"id": cam_id, "time": current_time}
-                
-            if random.random() < 0.05:
-                session.add(Alert(
-                    id=f"demo_alert_{uuid.uuid4().hex[:8]}",
-                    vehicle_id=vid,
-                    camera_id=cam_id,
-                    type="BLACKLIST",
-                    severity="CRITICAL",
-                    message=f"Blacklisted vehicle {plate} detected at {cam_id}.",
-                    source="demo"
-                ))
+            prev_cam, prev_lat, prev_lng, prev_ts = cam_id, lat, lng, ts
 
-        await session.commit()
-    print("Demo data seeded successfully.")
-
-async def status():
-    async with async_session_maker() as session:
-        sources = ['real', 'demo']
-        print(f"{'Table':<20} | {'Real':<10} | {'Demo':<10}")
-        print("-" * 45)
-        for table, model in [("Cameras", Camera), ("Vehicles", Vehicle), ("Detections", Detection), 
-                             ("Trajectories", TrajectoryEvent), ("Transitions", CameraTransition), ("Alerts", Alert)]:
-            r_count = await session.scalar(select(func.count(model.id)).where(model.source == 'real'))
-            d_count = await session.scalar(select(func.count(model.id)).where(model.source == 'demo'))
-            print(f"{table:<20} | {r_count:<10} | {d_count:<10}")
+    # 5. Blacklist Alert
+    alert = Alert(
+        id=f"alert_demo_{alert_counter}",
+        vehicle_id="veh_demo_005",
+        camera_id="CAM_03",
+        type="BLACKLIST_MATCH",
+        severity="critical",
+        message="Blacklisted vehicle detected: " + vehicles_data[5].plate_number,
+        source="demo"
+    )
+    session.add(alert)
+    
+    await session.commit()
+    print(f"Demo data seeded. Vehicles: {len(vehicles_data)}, Detections: {det_counter+5}, Trajectories: {traj_counter+5}")
 
 async def main():
     if len(sys.argv) < 2:
-        print("Usage: python manage_demo.py [seed|clear|reset|status]")
+        print("Usage: python manage_demo.py [seed|clear|reset]")
         return
         
-    command = sys.argv[1].lower()
-    if command == "clear":
-        await clear_demo_data()
-    elif command == "seed":
-        await seed_demo_data()
-    elif command == "reset":
-        await clear_demo_data()
-        await seed_demo_data()
-    elif command == "status":
-        await status()
-    else:
-        print(f"Unknown command: {command}")
+    cmd = sys.argv[1]
+    async with async_session() as session:
+        if cmd == "clear":
+            await clear_demo_data(session)
+        elif cmd == "seed":
+            await seed_demo_data(session)
+        elif cmd == "reset":
+            await clear_demo_data(session)
+            await seed_demo_data(session)
+        else:
+            print(f"Unknown command: {cmd}")
 
 if __name__ == "__main__":
     asyncio.run(main())
