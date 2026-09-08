@@ -18,14 +18,14 @@ engine = create_async_engine(settings.DATABASE_URL, echo=False, future=True)
 async_session = sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
 CAMERAS_DATA = [
-    {"camera_id": "CAM_01", "name": "Delhi Demo Camera 01", "lat": 28.7041, "lng": 77.1025},
-    {"camera_id": "CAM_02", "name": "Delhi Demo Camera 02", "lat": 28.6950, "lng": 77.1150},
-    {"camera_id": "CAM_03", "name": "Delhi Demo Camera 03", "lat": 28.6823, "lng": 77.1325},
-    {"camera_id": "CAM_04", "name": "Delhi Demo Camera 04", "lat": 28.6665, "lng": 77.1516},
-    {"camera_id": "CAM_05", "name": "Delhi Demo Camera 05", "lat": 28.6519, "lng": 77.1672},
-    {"camera_id": "CAM_06", "name": "Delhi Demo Camera 06", "lat": 28.6650, "lng": 77.1810},
-    {"camera_id": "CAM_07", "name": "Delhi Demo Camera 07", "lat": 28.6810, "lng": 77.1700},
-    {"camera_id": "CAM_08", "name": "Delhi Demo Camera 08", "lat": 28.6970, "lng": 77.1550},
+    {"camera_id": "CAM_01", "name": "Camera 01", "lat": 28.7041, "lng": 77.1025},
+    {"camera_id": "CAM_02", "name": "Camera 02", "lat": 28.6950, "lng": 77.1150},
+    {"camera_id": "CAM_03", "name": "Camera 03", "lat": 28.6823, "lng": 77.1325},
+    {"camera_id": "CAM_04", "name": "Camera 04", "lat": 28.6665, "lng": 77.1516},
+    {"camera_id": "CAM_05", "name": "Camera 05", "lat": 28.6519, "lng": 77.1672},
+    {"camera_id": "CAM_06", "name": "Camera 06", "lat": 28.6650, "lng": 77.1810},
+    {"camera_id": "CAM_07", "name": "Camera 07", "lat": 28.6810, "lng": 77.1700},
+    {"camera_id": "CAM_08", "name": "Camera 08", "lat": 28.6970, "lng": 77.1550},
 ]
 
 INDIAN_PLATES = [
