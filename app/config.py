@@ -30,7 +30,7 @@ class Settings(BaseSettings):
     MAX_FRAMES: int = int(os.getenv("MAX_FRAMES", 0))
     
     # Data Mode
-    DATA_MODE: str = os.getenv("DATA_MODE", "real") # "real", "demo", "hybrid"
+    DATA_MODE: str = os.getenv("DATA_MODE", "hybrid") # "real", "demo", "hybrid"
     # Video Optimization & Real-Time Event Thresholds (1 FPS for ultra-fast SIH judge demo)
     VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 1))
     PLATE_CHECK_INTERVAL_SECONDS: float = float(os.getenv("PLATE_CHECK_INTERVAL_SECONDS", 1.0))
