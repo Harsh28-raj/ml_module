@@ -117,14 +117,25 @@ async def seed_demo_data(session):
     )
     vehicles_data.append(veh_target)
     
+    VEHICLE_BRANDS = {
+        "car": [("Maruti Suzuki", "Swift"), ("Hyundai", "Creta"), ("Honda", "City"), ("Tata", "Nexon"), ("Mahindra", "XUV700"), ("Toyota", "Fortuner")],
+        "motorcycle": [("Royal Enfield", "Classic 350"), ("Bajaj", "Pulsar 150"), ("TVS", "Apache RTR"), ("Honda", "Activa 6G")],
+        "truck": [("Tata Motors", "Prima"), ("Ashok Leyland", "Dost"), ("Eicher", "Pro 2049")],
+        "bus": [("Volvo", "9400"), ("Tata Motors", "Marcopolo"), ("Ashok Leyland", "Sunshine")]
+    }
+
     for i, plate in enumerate(INDIAN_PLATES[:49]):
         vtype = random.choices(VEHICLE_TYPES, VEHICLE_WEIGHTS)[0]
         vcolor = random.choice(COLORS)
+        vmake, vmodel = random.choice(VEHICLE_BRANDS[vtype])
+        
         veh = Vehicle(
             id=f"veh_demo_{str(i+1).zfill(3)}",
             plate_number=plate,
             vehicle_type=vtype,
             color=vcolor,
+            make=vmake,
+            model=vmodel,
             status="active",
             source="demo",
             first_seen_at=now - timedelta(days=random.randint(1, 5)),
