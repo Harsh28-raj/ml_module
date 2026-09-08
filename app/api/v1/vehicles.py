@@ -62,7 +62,7 @@ async def get_vehicle_detections(vehicle_id: str, db: AsyncSession = Depends(get
 @router.get("/api/v1/vehicles/{vehicle_id}/trajectory")
 async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get_db)):
     # Fetch vehicle
-    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id, get_source_filter(Vehicle)))
+    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id))
     vehicle = v_res.scalar_one_or_none()
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
