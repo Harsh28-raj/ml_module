@@ -4,7 +4,7 @@ from sqlalchemy.future import select
 from typing import List, Optional, Dict, Any
 
 from app.database.database import get_db
-from app.database.models import Vehicle, Detection, TrajectoryEvent, Camera
+from app.database.models import Vehicle, Detection, TrajectoryEvent, Camera, CameraTransition
 from app.services.camera_metadata import get_camera_coordinates
 from pydantic import BaseModel
 
@@ -17,18 +17,9 @@ from app.services.filtering import get_source_filter
 
 # Note: Search routes go before /{vehicle_id} to avoid matching
 @router.get("/api/v1/search/vehicles")
-async def search_vehicles(plate: str, background_tasks: BackgroundTasks, db: AsyncSession = Depends(get_db)):
+async def search_vehicles(plate: str = Query(..., min_length=1, max_length=32), db: AsyncSession = Depends(get_db)):
     # 1. Add to ActiveSearchManager for live events (auto-remove after 10 mins)
     search_manager.add_target(plate)
-    
-    def remove_after_delay():
-        search_manager.remove_target(plate)
-        
-    async def delayed_remove():
-        await asyncio.sleep(600)  # 10 minutes live subscription
-        remove_after_delay()
-        
-    background_tasks.add_task(delayed_remove)
     
     # 2. Query historical data from DB
     result = await db.execute(
@@ -39,7 +30,7 @@ async def search_vehicles(plate: str, background_tasks: BackgroundTasks, db: Asy
     return vehicles
 
 @router.get("/api/v1/vehicles")
-async def list_vehicles(skip: int = 0, limit: int = 50, db: AsyncSession = Depends(get_db)):
+async def list_vehicles(skip: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=1000), db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(Vehicle).where(get_source_filter(Vehicle)).offset(skip).limit(limit))
     return result.scalars().all()
 
@@ -62,7 +53,7 @@ async def get_vehicle_detections(vehicle_id: str, db: AsyncSession = Depends(get
 @router.get("/api/v1/vehicles/{vehicle_id}/trajectory")
 async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get_db)):
     # Fetch vehicle
-    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id))
+    v_res = await db.execute(select(Vehicle).where(Vehicle.id == vehicle_id, get_source_filter(Vehicle)))
     vehicle = v_res.scalar_one_or_none()
     if not vehicle:
         raise HTTPException(status_code=404, detail="Vehicle not found")
@@ -84,7 +75,7 @@ async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get
         lng = ev.longitude
         
         # Fallback to camera registry if coords are null in event
-        if not lat or not lng:
+        if lat is None or lng is None:
             coords = get_camera_coordinates(ev.camera_id)
             lat = coords.get("lat", 0.0)
             lng = coords.get("lng", 0.0)
@@ -102,7 +93,7 @@ async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get
         }
         points.append(point_data)
         
-        if lat and lng and (lat != 0.0 or lng != 0.0):
+        if lat is not None and lng is not None:
             coordinates.append([lng, lat])  # GeoJSON standard [lng, lat]
 
     geojson_linestring = {
@@ -127,4 +118,15 @@ async def get_vehicle_trajectory(vehicle_id: str, db: AsyncSession = Depends(get
         "trajectory": points,
         "geojson": geojson_linestring
     }
+
+
+@router.get("/api/v1/vehicles/{vehicle_id}/history")
+async def get_vehicle_history(vehicle_id: str, db: AsyncSession = Depends(get_db)):
+    await get_vehicle(vehicle_id, db)
+    result = await db.execute(
+        select(CameraTransition)
+        .where(CameraTransition.vehicle_id == vehicle_id, get_source_filter(CameraTransition))
+        .order_by(CameraTransition.entered_at.desc(), CameraTransition.id)
+    )
+    return result.scalars().all()
 
