@@ -19,6 +19,7 @@ pillow==12.3.0
 PyYAML==6.0.3
 scipy
 python-dateutil
+psutil==7.2.2
 
 torch
 torchvision
