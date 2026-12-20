@@ -1,0 +1,39 @@
+name: Backend checks
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest tests/unit -m 'not model' -q
+  schema:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: local_ci_only
+          POSTGRES_DB: anpr_ci
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd 'pg_isready -U postgres -d anpr_ci'
+          --health-interval 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql+asyncpg://postgres:local_ci_only@127.0.0.1:5432/anpr_ci
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements-dev.txt
+      - run: python -m alembic upgrade head
+      - run: python -m scripts.validate_camera_map
+      - run: python -m scripts.validate_evidence
+      - run: python -m scripts.validate_calibration
+      - run: python -m scripts.validate_observation_replay

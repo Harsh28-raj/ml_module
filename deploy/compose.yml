@@ -1,0 +1,42 @@
+name: multicamera
+services:
+  database:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_DB: anpr
+      POSTGRES_USER: anpr
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set a strong DB_PASSWORD}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U anpr -d anpr"]
+      interval: 5s
+      retries: 20
+    restart: unless-stopped
+  backend:
+    build: ..
+    environment:
+      APP_ENV: production
+      DATA_MODE: real
+      DATABASE_URL: postgresql+asyncpg://anpr:${DB_PASSWORD}@database:5432/anpr
+      CORS_ORIGINS: '["https://${SITE_DOMAIN:?Set SITE_DOMAIN}"]'
+      STREAM_HOSTS: ${STREAM_HOSTS:-[]}
+    volumes: [state:/app/state]
+    depends_on:
+      database: {condition: service_healthy}
+    command: [sh, -c, "python -m alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1"]
+    restart: unless-stopped
+  frontend:
+    build: ../../frontend
+    restart: unless-stopped
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      SITE_DOMAIN: ${SITE_DOMAIN}
+    ports: ["80:80", "443:443"]
+    volumes: ["./Caddyfile:/etc/caddy/Caddyfile:ro", "caddy:/data"]
+    depends_on: [frontend, backend]
+    restart: unless-stopped
+volumes:
+  database:
+  state:
+  caddy:
