@@ -4,14 +4,14 @@ import dateutil.parser
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import desc
-from app.database.models import TrajectoryEvent, CameraTransition
+from app.database.models import TrajectoryEvent, CameraTransition, Camera
 from app.services.camera_metadata import get_camera_coordinates
 import uuid
 import math
 
 def calculate_distance_meters(lat1, lon1, lat2, lon2):
     """Haversine formula to calculate approximate distance in meters."""
-    if not (lat1 and lon1 and lat2 and lon2):
+    if any(value is None for value in (lat1, lon1, lat2, lon2)):
         return 0.0
     R = 6371000.0  # Earth radius in meters
     phi1, phi2 = math.radians(lat1), math.radians(lat2)
@@ -31,8 +31,10 @@ class TrajectoryEngine:
         timestamp = dateutil.parser.parse(timestamp_str) if timestamp_str else datetime.now(timezone.utc)
         
         coords = get_camera_coordinates(camera_id)
-        lat = coords.get('lat', 0.0) if coords else 0.0
-        lng = coords.get('lng', 0.0) if coords else 0.0
+        camera_result = await session.execute(select(Camera).where(Camera.camera_id == camera_id))
+        camera = camera_result.scalar_one_or_none()
+        lat = camera.latitude if camera else (coords.get('lat') if coords else None)
+        lng = camera.longitude if camera else (coords.get('lng') if coords else None)
 
         # Get last trajectory event for this vehicle
         result = await session.execute(

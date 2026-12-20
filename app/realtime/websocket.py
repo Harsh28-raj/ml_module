@@ -11,14 +11,15 @@ class ConnectionManager:
         self.active_connections.append(websocket)
 
     def disconnect(self, websocket: WebSocket):
-        self.active_connections.remove(websocket)
+        if websocket in self.active_connections:
+            self.active_connections.remove(websocket)
 
     async def broadcast(self, message: str):
-        for connection in self.active_connections:
+        for connection in list(self.active_connections):
             try:
                 await connection.send_text(message)
             except Exception:
-                pass
+                self.disconnect(connection)
                 
     async def broadcast_event(self, event_name: str, payload: Dict[str, Any]):
         message = json.dumps({"event": event_name, "data": payload})

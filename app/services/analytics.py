@@ -61,6 +61,7 @@ class AnalyticsEngine:
         result = await session.execute(
             select(Detection.camera_id, func.count(Detection.id))
             .where(Detection.camera_id.is_not(None))
+            .where(get_source_filter(Detection))
             .group_by(Detection.camera_id)
         )
         return {camera_id: count for camera_id, count in result.all()}
