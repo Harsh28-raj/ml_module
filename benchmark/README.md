@@ -1,14 +1,20 @@
 # Real-photo OCR benchmark
 
-The accuracy figures in `HANDOFF.md` section 3 come from here. Re-run this
-before believing any claim that a change improved plate reading.
+**Historical and unverified:** the labels below were transcribed by eye and have
+not been independently verified, and the figures are not a current accuracy
+claim. The legacy scorer has older scoring behavior; do not
+use it for verified evaluation. See `docs/HANDOFF_OCR.md` and
+`scripts.benchmark_current_ocr` for the current reviewed-data workflow.
+
+The historical figures in `HANDOFF.md` section 3 come from here. This dataset
+does not establish an independently verified accuracy or improvement claim.
 
 ```bash
 python scripts/benchmark_ocr.py            # the numbers
 python scripts/benchmark_ocr.py --detail   # plus every reading, misses first
 ```
 
-Current result on the committed pipeline:
+Historical result reported for an earlier pipeline:
 
 ```
 images scored        45
@@ -41,10 +47,14 @@ own re-crop and scores several points higher; a preprocessing change measured
 that way can show a +6.7pp gain that is worth exactly 0.0pp in the API. A light
 unsharp mask was evaluated and rejected on precisely that basis.
 
-**The ground truth was transcribed by eye.** No plate-text labels exist anywhere
-in the dataset. It carries human reading error and is not authoritative — treat
-it as a consistent yardstick for comparing two pipeline versions, not as a
-certified accuracy figure to quote externally.
+**The ground truth was transcribed by eye.** It can contain reading errors and
+has not been independently verified. Historical comparisons using these labels
+do not establish accuracy or an improvement on representative data.
+
+For a legacy JSON report, supply `--json NEW_PATH`; the file is created
+exclusively before inference. Existing files are never replaced. An interrupted
+or failed run can leave an empty or partial file; inspect it and choose a new
+path for a retry. The parent directory must already exist.
 
 ## Requires the dataset
 

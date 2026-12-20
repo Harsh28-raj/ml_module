@@ -1,8 +1,7 @@
-"""Score the OCR pipeline against the hand-transcribed real-photo benchmark.
+"""Score the OCR pipeline against an unverified historical benchmark.
 
-Reports exact-match and character-level accuracy over the 45 scorable plates in
-`benchmark/ground_truth.json`, so an accuracy claim can be re-checked rather
-than taken on trust.
+The eye-transcribed labels are not independently verified. Results are not
+evidence of current accuracy or improvement; use reviewed held-out data.
 
     python scripts/benchmark_ocr.py            # the numbers
     python scripts/benchmark_ocr.py --detail   # plus every reading, misses first
@@ -17,12 +16,8 @@ import json
 import sys
 from pathlib import Path
 
-import cv2
-
 BASE_DIR = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE_DIR / 'scripts'))
-
-from ocr_pipeline import process_frame  # noqa: E402
 
 GROUND_TRUTH = BASE_DIR / 'benchmark' / 'ground_truth.json'
 
@@ -72,6 +67,9 @@ def read_plate_from(path):
     The benchmark images are single-plate crops, so the highest-confidence
     detection is the one being scored.
     """
+    import cv2
+    from ocr_pipeline import process_frame
+
     image = cv2.imread(str(path))
     if image is None:
         raise SystemExit(f"Could not read image at {path}")
@@ -128,7 +126,7 @@ def run(detail=False):
     return results
 
 
-if __name__ == '__main__':
+def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('--detail', action='store_true',
                         help='print every reading, misses first')
@@ -136,9 +134,21 @@ if __name__ == '__main__':
                         help='also write per-image results to a JSON file')
     args = parser.parse_args()
 
-    results = run(detail=args.detail)
-
     if args.json:
-        Path(args.json).write_text(json.dumps(results, indent=1) + '\n',
-                                   encoding='utf-8')
+        try:
+            output = Path(args.json).open('x', encoding='utf-8')
+        except OSError as error:
+            parser.error(f'Cannot create new report {args.json}: {error}')
+        # Reserve the report before model work. A failed run can leave an empty
+        # or partial file, which must be inspected before choosing a new path.
+        with output:
+            results = run(detail=args.detail)
+            json.dump(results, output, indent=1)
+            output.write('\n')
         print(f"  wrote {args.json}")
+    else:
+        run(detail=args.detail)
+
+
+if __name__ == '__main__':
+    main()
