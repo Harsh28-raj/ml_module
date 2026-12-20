@@ -1,16 +1,29 @@
 import os
 import tempfile
 import time
+import asyncio
+import logging
+import shutil
+import io
+import warnings
+from pathlib import Path
+from typing import Literal
 import cv2
 import numpy as np
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from PIL import Image, UnidentifiedImageError
+if Image.open.__module__ == 'ultralytics.utils.patches':
+    from ultralytics.utils.patches import _image_open as _open_image_header
+else:
+    _open_image_header = Image.open  # Preserve Pillow's opener before Ultralytics patches it.
 from fastapi import FastAPI, File, UploadFile, HTTPException, Query, BackgroundTasks
 from fastapi.middleware.cors import CORSMiddleware
+from app.core.auth import AccessMiddleware, router as auth_router
 from app.config import settings
 from app.ml.pipeline import MLPipeline
 from app.core.event_bus import event_bus
-from app.api.v1 import analytics, websocket_router, cameras, vehicles, alerts
+from app.api.v1 import analytics, websocket_router, cameras, vehicles, alerts, reviews, evidence, watchlist, reports, system, retention
 from app.services.identity import identity_engine
 from app.services.trajectory import trajectory_engine
 from app.services.analytics import analytics_engine
@@ -19,42 +32,20 @@ from app.realtime.websocket import manager
 
 from app.database.database import async_session_maker
 
+# Structured access auditing records route patterns. Raw access URLs can contain
+# plate-search queries, so keep request/error logging separate from raw URL logs.
+logging.getLogger('uvicorn.access').disabled = True
+
 # Wire up event subscribers
 async def on_vehicle_observation(data):
     """Processes historical storage and trajectories from a finalized observation."""
+    from app.services.observation_store import persist_observation
     async with async_session_maker() as session:
-        vehicle_id, decision = await identity_engine.process_detection(session, data)
-        
-        # Save detection record
-        import uuid
-        import dateutil.parser
-        from app.database.models import Detection
-        timestamp_str = data.get('timestamp')
-        ts = dateutil.parser.parse(timestamp_str) if timestamp_str else datetime.now(timezone.utc)
-        vx1, vy1, vx2, vy2 = data.get('vehicle', {}).get('bbox', [0, 0, 0, 0])
-        
-        detection_obj = Detection(
-            id=f"det_{uuid.uuid4().hex[:8]}",
-            event_id=data.get('event_id', f"evt_{uuid.uuid4().hex}"),
-            vehicle_id=vehicle_id,
-            camera_id=data.get('camera_id'),
-            track_id=data.get('track_id'),
-            timestamp=ts,
-            frame_id="1",
-            plate_text=data.get('plate', {}).get('text'),
-            plate_confidence=data.get('plate', {}).get('confidence'),
-            vehicle_type=data.get('vehicle', {}).get('type', 'car'),
-            detection_confidence=data.get('vehicle', {}).get('confidence', 0.9),
-            source=data.get('source', 'real'),
-            bbox=[vx1, vy1, vx2, vy2]
-        )
-        session.add(detection_obj)
-        await session.commit()
-        
-        await alert_engine.check_detection(session, data, vehicle_id)
-        
-        transition = await trajectory_engine.update_trajectory(session, vehicle_id, data)
-        
+        stored = await persist_observation(session, data)
+        if stored is None:
+            return  # Replay of a committed event; no repeated identity/alert/trajectory writes.
+        vehicle_id, decision, transition = stored['vehicle_id'], stored['decision'], stored['transition']
+
         # Broadcast finalized state to WebSocket (optional, depending on UI needs)
         await manager.broadcast_event("vehicle.finalized", {
             "vehicle_id": vehicle_id,
@@ -97,10 +88,33 @@ event_bus.subscribe("vehicle.observation", on_vehicle_observation)
 event_bus.subscribe("vehicle.search_match", on_vehicle_search_match)
 event_bus.subscribe("vehicle.search_match_update", on_vehicle_search_match)
 
+
+async def on_line_crossing(data):
+    from sqlalchemy.dialects.postgresql import insert
+    from app.database.models import LineCrossing
+    async with async_session_maker() as session:
+        await session.execute(insert(LineCrossing).values(**data).on_conflict_do_nothing(index_elements=['id']))
+        await session.commit()
+
+
+event_bus.subscribe('traffic.crossing', on_line_crossing)
+
 # Global reference to MLPipeline to ensure it's loaded only once
 ml_pipeline = None
 
 from app.core.job_manager import job_manager
+
+
+async def run_video_job(job_id, metadata):
+    from app.ml.video_processor import VideoProcessor
+    pipeline = ml_pipeline.for_video()
+    pipeline.camera_calibration = metadata.get('calibration', {})
+    pipeline.calibration_version = metadata.get('calibration_version', 0)
+    processor = VideoProcessor(pipeline,
+        process_fps=settings.VIDEO_PROCESS_FPS,
+        process_every_frame=metadata['process_every_frame'],
+        max_frames=metadata['max_frames'], source=metadata['source'])
+    return await processor.process_video(metadata['path'], metadata['camera_id'], job_id)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -118,13 +132,14 @@ async def lifespan(app: FastAPI):
     print("ML pipeline loaded and ready.")
     
     # Start the Job Manager
+    job_manager.recover = run_video_job
     await job_manager.start()
     
     yield
     
     # Cleanup on shutdown
-    ml_pipeline = None
     await job_manager.stop()
+    ml_pipeline = None
 
 app = FastAPI(
     title="Unified AI ANPR Backend",
@@ -133,10 +148,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
-# CORS configuration (Open access for Hackathon / Demo)
+app.add_middleware(AccessMiddleware)
+app.include_router(auth_router)
+
+# CORS also wraps authentication errors so the browser can display them.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5174", "http://127.0.0.1:5174", "http://localhost:3000", "http://localhost:5173", "*"],
+    allow_origins=settings.CORS_ORIGINS,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -149,15 +167,51 @@ app.include_router(websocket_router.router)
 app.include_router(cameras.router)
 app.include_router(vehicles.router)
 app.include_router(alerts.router)
+app.include_router(reviews.router)
+app.include_router(evidence.router)
+app.include_router(watchlist.router)
+app.include_router(reports.router)
+app.include_router(system.router)
+app.include_router(retention.router)
+
+async def decode_uploaded_image(file: UploadFile):
+    """Bound encoded data and inspect dimensions before allocating decoded pixels."""
+    contents = await file.read(settings.MAX_IMAGE_BYTES + 1)
+    if not contents:
+        raise HTTPException(400, "Empty file uploaded")
+    if len(contents) > settings.MAX_IMAGE_BYTES:
+        raise HTTPException(413, "Image exceeds upload limit")
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', Image.DecompressionBombWarning)
+            with _open_image_header(io.BytesIO(contents), formats=['JPEG', 'PNG', 'WEBP', 'BMP']) as header:
+                if header.format not in {'JPEG', 'PNG', 'WEBP', 'BMP'}:
+                    raise HTTPException(400, "Unsupported image format")
+                width, height = header.size
+                if width <= 0 or height <= 0 or width * height > settings.MAX_IMAGE_PIXELS:
+                    raise HTTPException(413, "Image exceeds pixel limit")
+        image = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
+    except (UnidentifiedImageError, OSError, ValueError, cv2.error,
+            Image.DecompressionBombWarning, Image.DecompressionBombError):
+        raise HTTPException(400, "Could not decode image")
+    if image is None:
+        raise HTTPException(400, "Could not decode image")
+    return image
 
 @app.get("/health")
 def health():
     return {"status": "ok"}
 
 @app.get("/ready")
-def ready():
+async def ready():
     if ml_pipeline is None:
         raise HTTPException(status_code=503, detail="Models not loaded yet")
+    from sqlalchemy import text
+    try:
+        async with async_session_maker() as session:
+            await session.execute(text("SELECT 1 FROM vehicles LIMIT 1"))
+    except Exception:
+        raise HTTPException(status_code=503, detail="Database unavailable or migrations missing")
     return {"status": "ready"}
 
 @app.post("/api/v1/ml/process-frame")
@@ -168,13 +222,7 @@ async def process_frame_endpoint(
     if not ml_pipeline:
         raise HTTPException(status_code=503, detail="Pipeline not initialized")
         
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(status_code=400, detail="Empty file uploaded")
-
-    image = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise HTTPException(status_code=400, detail="Could not decode image")
+    image = await decode_uploaded_image(file)
 
     # The MLPipeline internally generates frame IDs, but we can pass a dummy one for the API endpoint
     result = await job_manager.run_in_executor(
@@ -195,17 +243,35 @@ async def process_video_endpoint(
     camera_id: str = Query("CAM_01"),
     process_every_frame: bool | None = Query(None),
     max_frames: int | None = Query(None, ge=0),
-    source: str = Query("real")
+    source: Literal["real", "demo"] = Query("real")
 ):
     if not ml_pipeline:
         raise HTTPException(status_code=503, detail="Pipeline not initialized")
         
-    temp_fd, temp_path = tempfile.mkstemp(suffix=".mp4")
+    os.makedirs('state/uploads', exist_ok=True)
+    temp_fd, temp_path = tempfile.mkstemp(suffix=".mp4", dir=os.path.abspath('state/uploads'))
     
     try:
-        contents = await file.read()
         with os.fdopen(temp_fd, 'wb') as f:
-            f.write(contents)
+            size = 0
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > settings.MAX_UPLOAD_BYTES:
+                    raise HTTPException(status_code=413, detail="Video exceeds upload limit")
+                stored_bytes = 0
+                for existing in Path('state/uploads').iterdir():
+                    try:
+                        if existing.is_file(): stored_bytes += existing.stat().st_size
+                    except FileNotFoundError:
+                        pass
+                if stored_bytes + len(chunk) > settings.MAX_UPLOAD_STORAGE_BYTES or shutil.disk_usage('state/uploads').free - len(chunk) < settings.MIN_FREE_DISK_BYTES:
+                    raise HTTPException(507, 'Upload storage limit reached. Delete retained failed inputs or retry later.')
+                f.write(chunk)
+            if size == 0:
+                raise HTTPException(status_code=400, detail="Empty video uploaded")
+    except HTTPException:
+        os.remove(temp_path)
+        raise
     except Exception as e:
         os.remove(temp_path)
         raise HTTPException(status_code=500, detail="Failed to save video file")
@@ -213,28 +279,29 @@ async def process_video_endpoint(
     import uuid
     job_id = f"job_{uuid.uuid4().hex[:8]}"
 
-    from app.ml.video_processor import VideoProcessor
-    processor = VideoProcessor(
-        ml_pipeline,
-        process_fps=settings.VIDEO_PROCESS_FPS,
-        process_every_frame=process_every_frame,
-        max_frames=max_frames,
-        source=source
-    )
-    
-    async def run_processor():
-        try:
-            return await processor.process_video(temp_path, camera_id, job_id)
-        finally:
-            if os.path.exists(temp_path):
-                os.remove(temp_path)
-    
+    metadata = {'path': temp_path, 'camera_id': camera_id,
+                'process_every_frame': process_every_frame, 'max_frames': max_frames, 'source': source}
+    from sqlalchemy import select
+    from app.database.models import Camera
+    try:
+        async with async_session_maker() as session:
+            camera = await session.scalar(select(Camera).where(Camera.camera_id == camera_id))
+            metadata['calibration'] = camera.calibration if camera and camera.calibration else {}
+            metadata['calibration_version'] = camera.calibration_version if camera else 0
+    except Exception:
+        os.remove(temp_path)
+        raise HTTPException(503, 'Camera configuration unavailable; retry when the database is ready')
+
     # Submit job to job manager
-    await job_manager.submit_job(job_id, run_processor)
+    try:
+        await job_manager.submit_job(job_id, run_video_job, job_id, metadata, recovery_metadata=metadata)
+    except (asyncio.QueueFull, RuntimeError):
+        os.remove(temp_path)
+        raise HTTPException(status_code=503, detail="Video processing queue unavailable; retry later")
     
     return {
         "job_id": job_id,
-        "status": "processing",
+        "status": "queued",
         "message": "Video processing started in background."
     }
 
@@ -243,6 +310,67 @@ async def get_job_status(job_id: str):
     if job_id not in job_manager.jobs:
         raise HTTPException(status_code=404, detail="Job not found")
     return job_manager.jobs[job_id]
+
+
+@app.get('/api/v1/ml/jobs')
+async def list_jobs(skip: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100)):
+    rows = []
+    for job_id, job in job_manager.jobs.items():
+        metadata = job_manager.metadata.get(job_id) or {}
+        result = job.get('result') or {}
+        rows.append({key: value for key, value in {
+            'job_id': job_id, 'camera_id': metadata.get('camera_id'),
+            'source': metadata.get('source'), 'status': job['status'],
+            'phase': job.get('phase', job['status']), 'progress': job.get('progress', 0),
+            'cancel_requested': job.get('cancel_requested', False),
+            'retry_available': job_manager.retry_available(job_id),
+            'can_discard_input': job['status'] == 'failed' and job_manager.input_path(job_id) is not None,
+            'attempt': job.get('attempt', 1),
+            'created_at': job.get('created_at'), 'started_at': job.get('started_at'),
+            'finished_at': job.get('finished_at'), 'error': job.get('error'),
+            'frames_processed': result.get('frames_processed'),
+            'total_processing_ms': result.get('total_processing_ms'),
+        }.items()})
+    rows.sort(key=lambda row: (row['created_at'] or '', row['job_id']), reverse=True)
+    return {'items': rows[skip:skip + limit], 'total': len(rows),
+            'counts': {state: sum(row['status'] == state for row in rows)
+                       for state in ('queued', 'processing', 'completed', 'failed', 'cancelled')},
+            'workers': job_manager.max_workers, 'queue_capacity': job_manager.max_queue_size}
+
+
+@app.post('/api/v1/ml/jobs/{job_id}/cancel')
+async def cancel_job(job_id: str):
+    if job_id not in job_manager.jobs:
+        raise HTTPException(404, 'Job not found')
+    try:
+        job_manager.request_cancel(job_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+    return {'job_id': job_id, 'status': 'cancellation_requested'}
+
+
+@app.post('/api/v1/ml/jobs/{job_id}/retry')
+async def retry_job(job_id: str):
+    if job_id not in job_manager.jobs:
+        raise HTTPException(404, 'Job not found')
+    try:
+        await job_manager.retry_job(job_id, run_video_job, job_id, job_manager.metadata.get(job_id))
+    except asyncio.QueueFull:
+        raise HTTPException(503, 'Queue full; retry later')
+    except (ValueError, RuntimeError) as error:
+        raise HTTPException(409, str(error))
+    return {'job_id': job_id, 'status': 'queued'}
+
+
+@app.post('/api/v1/ml/jobs/{job_id}/discard-input')
+async def discard_job_input(job_id: str):
+    if job_id not in job_manager.jobs:
+        raise HTTPException(404, 'Job not found')
+    try:
+        job_manager.discard_input(job_id)
+    except ValueError as error:
+        raise HTTPException(409, str(error))
+    return {'job_id': job_id, 'status': 'input_discarded'}
 
 @app.post("/api/v1/ml/analyze-image")
 async def analyze_image_endpoint(
@@ -262,13 +390,7 @@ async def analyze_image_endpoint(
     if not ml_pipeline:
         raise HTTPException(status_code=503, detail="Pipeline not initialized")
 
-    contents = await file.read()
-    if not contents:
-        raise HTTPException(status_code=400, detail="Empty file uploaded")
-
-    image = cv2.imdecode(np.frombuffer(contents, np.uint8), cv2.IMREAD_COLOR)
-    if image is None:
-        raise HTTPException(status_code=400, detail="Could not decode image")
+    image = await decode_uploaded_image(file)
 
     started = time.perf_counter()
     height, width = image.shape[:2]
@@ -276,9 +398,16 @@ async def analyze_image_endpoint(
     def as_plate(obs):
         if not obs:
             return {"text": None, "confidence": None, "bbox": None,
-                    "detector_confidence": None}
+                    "detector_confidence": None, "candidate_text": None,
+                    "status": "unreadable"}
+        from app.ml.best_frame import TrackObservationBuffer
+        buffer = TrackObservationBuffer()
+        buffer.add_plate_observation('image', obs)
+        result = buffer.aggregate_plate_observations('image')
         return {
-            "text": obs["ocr_text"],
+            "text": None,
+            "candidate_text": result['candidate_text'],
+            "status": result['status'],
             "confidence": round(obs["ocr_confidence"], 4) if obs["ocr_text"] else None,
             "bbox": obs["bbox"],
             "detector_confidence": round(obs["plate_detector_confidence"], 4),
@@ -311,7 +440,7 @@ async def analyze_image_endpoint(
     # to find, so nothing above would run OCR at all. Fall back to reading the
     # whole frame as one region - only when no plate text was recovered, so a
     # normal photo does not get a duplicate entry.
-    if not any(d["plate"]["text"] for d in detections):
+    if not any(d["plate"]["status"] == "needs_review" for d in detections):
         observation = ml_pipeline.extract_plate_observation(image, 0, 0)
         if observation and observation["ocr_text"]:
             detections.append({

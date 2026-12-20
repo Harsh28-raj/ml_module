@@ -18,7 +18,12 @@ class EventBus:
                 for handler in self._subscribers[event_type]
             ]
             if tasks:
-                await asyncio.gather(*tasks, return_exceptions=True)
+                # Await every handler, then propagate failures so a video job cannot
+                # report success when its observations failed to persist.
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+                for result in results:
+                    if isinstance(result, BaseException):
+                        raise result
 
 # Global event bus instance for the application
 event_bus = EventBus()
