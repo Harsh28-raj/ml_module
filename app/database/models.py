@@ -8,6 +8,34 @@ from app.database.database import Base
 
 
 
+class BlacklistedVehicle(Base):
+    __tablename__ = "blacklisted_vehicles"
+    plate_number = Column(String, primary_key=True)
+    reason = Column(String, nullable=False)
+    expires_at = Column(DateTime(timezone=True), nullable=True)
+
+
+class WatchlistAudit(Base):
+    __tablename__ = 'watchlist_audit'
+    id = Column(String, primary_key=True)
+    plate_number = Column(String, nullable=False, index=True)
+    reviewer = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    reason = Column(String, nullable=False)
+    before = Column(JSON, nullable=True)
+    after = Column(JSON, nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
+class AlertAction(Base):
+    __tablename__ = 'alert_actions'
+    id = Column(String, primary_key=True)
+    alert_id = Column(String, ForeignKey('alerts.id'), nullable=False, index=True)
+    reviewer = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+
 class Camera(Base):
     __tablename__ = "cameras"
     id = Column(String, primary_key=True)
@@ -18,6 +46,8 @@ class Camera(Base):
     location = Column(String, nullable=True)
     status = Column(String, default="offline")
     stream_url = Column(String, nullable=True)
+    calibration = Column(JSON, nullable=True)
+    calibration_version = Column(Integer, nullable=False, default=0, server_default='0')
     source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     updated_at = Column(DateTime(timezone=True), onupdate=func.now())
@@ -41,6 +71,22 @@ class Vehicle(Base):
     detections = relationship("Detection", back_populates="vehicle")
     embeddings = relationship("VehicleEmbedding", back_populates="vehicle")
 
+
+class LineCrossing(Base):
+    __tablename__ = 'line_crossings'
+    id = Column(String, primary_key=True)
+    job_id = Column(String, nullable=True, index=True)
+    camera_id = Column(String, nullable=False, index=True)
+    track_id = Column(String, nullable=False)
+    line_id = Column(String, nullable=False)
+    line_name = Column(String, nullable=False)
+    direction = Column(String, nullable=False)
+    vehicle_type = Column(String, nullable=True)
+    video_time = Column(Float, nullable=False)
+    observed_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False, index=True)
+    calibration_version = Column(Integer, nullable=False)
+    source = Column(String, nullable=False)
+
 class Detection(Base):
     __tablename__ = "detections"
     id = Column(String, primary_key=True)
@@ -52,6 +98,10 @@ class Detection(Base):
     frame_id = Column(String)
     plate_text = Column(String, nullable=True)
     plate_confidence = Column(Float, nullable=True)
+    plate_evidence = Column(JSON, nullable=True)
+    verified_plate = Column(String, nullable=True)
+    review_status = Column(String, nullable=False, default='pending', server_default='pending', index=True)
+    review_version = Column(Integer, nullable=False, default=0, server_default='0')
     vehicle_type = Column(String)
     vehicle_color = Column(String, nullable=True)
     detection_confidence = Column(Float)
@@ -60,6 +110,19 @@ class Detection(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     
     vehicle = relationship("Vehicle", back_populates="detections")
+
+
+class PlateReview(Base):
+    __tablename__ = 'plate_reviews'
+    id = Column(String, primary_key=True)
+    detection_id = Column(String, ForeignKey('detections.id'), nullable=False, index=True)
+    reviewer = Column(String, nullable=False)
+    action = Column(String, nullable=False)
+    previous_plate = Column(String, nullable=True)
+    corrected_plate = Column(String, nullable=True)
+    note = Column(String, nullable=False)
+    version = Column(Integer, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), nullable=False)
 
 class VehicleEmbedding(Base):
     __tablename__ = "vehicle_embeddings"
@@ -113,5 +176,7 @@ class Alert(Base):
     source = Column(String, default="real")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
     resolved_at = Column(DateTime(timezone=True), nullable=True)
+    acknowledged_at = Column(DateTime(timezone=True), nullable=True)
+    acknowledged_by = Column(String, nullable=True)
     
 
