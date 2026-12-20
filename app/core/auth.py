@@ -24,10 +24,14 @@ def password_hash(password, salt):
 
 
 def accounts():
+    if settings.AUTH_ACCOUNTS_JSON:
+        return json.loads(settings.AUTH_ACCOUNTS_JSON)
     return json.loads(ACCOUNT_FILE.read_text()) if ACCOUNT_FILE.exists() else {}
 
 
 def secret():
+    if settings.SESSION_SECRET:
+        return settings.SESSION_SECRET.encode()
     SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
     if not SECRET_FILE.exists():
         try:
@@ -79,8 +83,10 @@ async def login(credentials: Credentials, request: Request, response: Response):
         'username': credentials.username, 'expires': time.time() + 28800,
         'version': account['version']}).encode()).decode()
     signature = hmac.new(secret(), payload.encode(), hashlib.sha256).hexdigest()
+    samesite = settings.COOKIE_SAMESITE.lower()
     response.set_cookie(COOKIE, payload + '.' + signature, httponly=True,
-                        secure=settings.APP_ENV == 'production', samesite='lax', max_age=28800)
+                        secure=settings.APP_ENV == 'production' or samesite == 'none',
+                        samesite=samesite, max_age=28800)
     return {'username': credentials.username, 'role': account['role']}
 
 
@@ -94,7 +100,9 @@ async def me(request: Request):
 
 @router.post('/logout')
 async def logout(response: Response):
-    response.delete_cookie(COOKIE)
+    samesite = settings.COOKIE_SAMESITE.lower()
+    response.delete_cookie(COOKIE, secure=settings.APP_ENV == 'production' or samesite == 'none',
+                           httponly=True, samesite=samesite)
     return {'status': 'signed_out'}
 
 

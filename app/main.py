@@ -8,7 +8,6 @@ import io
 import warnings
 from pathlib import Path
 from typing import Literal
-import cv2
 import numpy as np
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
@@ -21,7 +20,6 @@ from fastapi import FastAPI, File, UploadFile, HTTPException, Query, BackgroundT
 from fastapi.middleware.cors import CORSMiddleware
 from app.core.auth import AccessMiddleware, router as auth_router
 from app.config import settings
-from app.ml.pipeline import MLPipeline
 from app.core.event_bus import event_bus
 from app.api.v1 import analytics, websocket_router, cameras, vehicles, alerts, reviews, evidence, watchlist, reports, system, retention
 from app.services.identity import identity_engine
@@ -119,8 +117,16 @@ async def run_video_job(job_id, metadata):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     global ml_pipeline
+    if not settings.ML_ENABLED:
+        print("ML_ENABLED=false: serving API without ML models (processing endpoints return 503).")
+        await job_manager.start()
+        yield
+        await job_manager.stop()
+        return
+
+    from app.ml.pipeline import MLPipeline
     print("Loading ML models. This may take a moment...")
-    
+
     config = {
         "device": settings.DEVICE,
         "yolo_model_path": settings.YOLO_MODEL_PATH,
@@ -176,6 +182,7 @@ app.include_router(retention.router)
 
 async def decode_uploaded_image(file: UploadFile):
     """Bound encoded data and inspect dimensions before allocating decoded pixels."""
+    import cv2
     contents = await file.read(settings.MAX_IMAGE_BYTES + 1)
     if not contents:
         raise HTTPException(400, "Empty file uploaded")
@@ -204,7 +211,7 @@ def health():
 
 @app.get("/ready")
 async def ready():
-    if ml_pipeline is None:
+    if settings.ML_ENABLED and ml_pipeline is None:
         raise HTTPException(status_code=503, detail="Models not loaded yet")
     from sqlalchemy import text
     try:
@@ -351,6 +358,8 @@ async def cancel_job(job_id: str):
 
 @app.post('/api/v1/ml/jobs/{job_id}/retry')
 async def retry_job(job_id: str):
+    if not ml_pipeline:
+        raise HTTPException(503, 'Video processing is disabled on this deployment')
     if job_id not in job_manager.jobs:
         raise HTTPException(404, 'Job not found')
     try:

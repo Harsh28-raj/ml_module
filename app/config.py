@@ -27,7 +27,16 @@ class Settings(BaseSettings):
     UPSTASH_REDIS_REST_URL: str = os.getenv("UPSTASH_REDIS_REST_URL", "")
     UPSTASH_REDIS_REST_TOKEN: str = os.getenv("UPSTASH_REDIS_REST_TOKEN", "")
     
-    # ML Config
+    # Auth. On hosts with an ephemeral disk (e.g. Render free tier) set these
+    # so logins survive restarts; otherwise state/ files are used.
+    SESSION_SECRET: str = ""
+    AUTH_ACCOUNTS_JSON: str = ""
+    # "none" is required when the frontend is served from a different site.
+    COOKIE_SAMESITE: str = "lax"
+
+    # ML Config. ML_ENABLED=false runs the API without loading torch/YOLO/OCR
+    # (dashboard, search, review, reports still work; processing endpoints 503).
+    ML_ENABLED: bool = True
     DEVICE: str = os.getenv("DEVICE", "auto")
     YOLO_MODEL_PATH: str = os.getenv("YOLO_MODEL_PATH", "models/best.pt")
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "true").lower() == "true"
