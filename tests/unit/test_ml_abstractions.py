@@ -4,8 +4,9 @@ import numpy as np
 import cv2
 from app.ml.reid import VehicleReID
 from app.ml.detector import VehicleDetector
-from app.ml.best_frame import BestFrameSelector
+from app.ml.best_frame import TrackObservationBuffer
 
+@pytest.mark.model
 def test_reid_abstraction():
     # Phase 12 - Re-ID Test
     reid = VehicleReID(device="cpu")
@@ -20,9 +21,10 @@ def test_reid_abstraction():
     # Test similarity
     emb1 = np.random.rand(2048)
     emb2 = np.random.rand(2048)
-    sim = reid.similarity(emb1.tolist(), emb2.tolist())
+    sim = reid.compare(emb1.tolist(), emb2.tolist())
     assert 0 <= sim <= 1.0
 
+@pytest.mark.model
 def test_vehicle_detector():
     # Phase 8 - Vehicle Detection Test
     detector = VehicleDetector(model_name="yolov8n.pt", device="cpu")
@@ -49,7 +51,7 @@ def create_blurry_image(size=(100, 100)) -> np.ndarray:
 
 def test_best_frame_selector_sharp_vs_blurry():
     """Test that sharp images score higher than blurry ones."""
-    selector = BestFrameSelector()
+    selector = TrackObservationBuffer()
     
     sharp_img = create_sharp_image()
     blurry_img = create_blurry_image()
@@ -68,7 +70,7 @@ def test_best_frame_selector_sharp_vs_blurry():
 
 def test_best_frame_selector_track_finalization():
     """Test that track finalization yields the expected top candidate."""
-    selector = BestFrameSelector()
+    selector = TrackObservationBuffer()
     
     # Create three frames with different quality scores
     sharp_img = create_sharp_image()
@@ -83,9 +85,9 @@ def test_best_frame_selector_track_finalization():
     }
     
     # Update with frames in random order
-    selector.update(track_id, blurry_img, detection_base)
-    selector.update(track_id, sharp_img, detection_base)
-    selector.update(track_id, medium_img, detection_base)
+    selector.update_vehicle_frame(track_id, blurry_img, detection_base)
+    selector.update_vehicle_frame(track_id, sharp_img, detection_base)
+    selector.update_vehicle_frame(track_id, medium_img, detection_base)
     
     # Finalize and get best
     best_data = selector.finalize(track_id)
@@ -106,7 +108,7 @@ def test_best_frame_selector_track_finalization():
 
 def test_best_frame_selector_area_scoring():
     """Test that larger bounding boxes score higher (area component)."""
-    selector = BestFrameSelector()
+    selector = TrackObservationBuffer()
     
     img = create_sharp_image((200, 200))
     
@@ -130,7 +132,7 @@ def test_best_frame_selector_area_scoring():
 
 def test_best_frame_selector_confidence_scoring():
     """Test that higher confidence detections score higher."""
-    selector = BestFrameSelector()
+    selector = TrackObservationBuffer()
     
     img = create_sharp_image()
     

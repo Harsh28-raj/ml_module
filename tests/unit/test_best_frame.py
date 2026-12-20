@@ -1,11 +1,11 @@
 import pytest
 import numpy as np
 import cv2
-from app.ml.best_frame import BestFrameSelector
+from app.ml.best_frame import TrackObservationBuffer
 
 def test_best_frame_quality_scoring():
-    """Task 4: Test BestFrameSelector properly with different frame qualities"""
-    selector = BestFrameSelector(max_candidates_per_track=10)
+    """Task 4: Test TrackObservationBuffer properly with different frame qualities"""
+    selector = TrackObservationBuffer(max_candidates_per_track=10)
     
     # 1. Sharp frame vs 2. Blurred frame
     sharp_frame = np.ones((100, 100, 3), dtype=np.uint8) * 255
@@ -44,20 +44,20 @@ def test_best_frame_quality_scoring():
     
     # 7, 8, 9. Simulate sequence
     track_id = "test_track_1"
-    selector.update(track_id, blurred_frame, low_conf_detection)
+    selector.update_vehicle_frame(track_id, blurred_frame, low_conf_detection)
     assert math.isclose(selector.tracks[track_id]['best_score'], actual_score_blurred, rel_tol=1e-5) # Only one so far
     
-    selector.update(track_id, sharp_frame, high_conf_detection)
+    selector.update_vehicle_frame(track_id, sharp_frame, high_conf_detection)
     assert math.isclose(selector.tracks[track_id]['best_score'], actual_score_sharp, rel_tol=1e-5) # Replaced with better frame
     
     # Send another bad frame
-    selector.update(track_id, blurred_frame, low_conf_detection)
+    selector.update_vehicle_frame(track_id, blurred_frame, low_conf_detection)
     assert math.isclose(selector.tracks[track_id]['best_score'], actual_score_sharp, rel_tol=1e-5) # Remained the sharp frame
     assert selector.tracks[track_id]['frames_seen'] == 3
 
 def test_track_isolation():
     """Task 5: Track isolation. Candidates from A never mix with B."""
-    selector = BestFrameSelector()
+    selector = TrackObservationBuffer()
     
     track_a = "track_A"
     track_b = "track_B"
@@ -67,12 +67,12 @@ def test_track_isolation():
     bad_frame = np.zeros((10, 10, 3), dtype=np.uint8)
     
     # Track A gets terrible frames
-    selector.update(track_a, bad_frame, {"box": [0,0,10,10], "confidence": 0.1})
-    selector.update(track_a, bad_frame, {"box": [0,0,10,10], "confidence": 0.2})
+    selector.update_vehicle_frame(track_a, bad_frame, {"box": [0,0,10,10], "confidence": 0.1})
+    selector.update_vehicle_frame(track_a, bad_frame, {"box": [0,0,10,10], "confidence": 0.2})
     
     # Track B gets good frames
-    selector.update(track_b, good_frame, {"box": [0,0,200,200], "confidence": 0.99})
-    selector.update(track_b, good_frame, {"box": [0,0,200,200], "confidence": 0.95})
+    selector.update_vehicle_frame(track_b, good_frame, {"box": [0,0,200,200], "confidence": 0.99})
+    selector.update_vehicle_frame(track_b, good_frame, {"box": [0,0,200,200], "confidence": 0.95})
     
     best_a = selector.finalize(track_a)
     best_b = selector.finalize(track_b)
@@ -83,13 +83,13 @@ def test_track_isolation():
 
 def test_memory_safety():
     """Task 6: Memory safety. Ensure finalization and timeouts cleanup the dictionary."""
-    selector = BestFrameSelector(max_candidates_per_track=5)
+    selector = TrackObservationBuffer(max_candidates_per_track=5)
     
     dummy_frame = np.ones((50, 50, 3), dtype=np.uint8)
     
     for i in range(100):
         track_id = f"track_{i}"
-        selector.update(track_id, dummy_frame, {"box": [0,0,50,50], "confidence": 0.5})
+        selector.update_vehicle_frame(track_id, dummy_frame, {"box": [0,0,50,50], "confidence": 0.5})
         
     assert len(selector.tracks) == 100
     

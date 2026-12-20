@@ -70,7 +70,10 @@ class MockOCR:
     def read_crop(self, image):
         return "UP32AB1234", 0.85
 
-def test_full_video_mocked():
+def test_full_video_mocked(monkeypatch):
+    from unittest.mock import AsyncMock
+    from app.core.event_bus import event_bus
+    monkeypatch.setattr(event_bus, 'publish', AsyncMock())
     # We will test VideoProcessor explicitly mocking MLPipeline components
     config = {
         'tracking_enabled': True,
@@ -78,7 +81,12 @@ def test_full_video_mocked():
         'reid_enabled': False
     }
     
-    pipeline = MLPipeline(config)
+    pipeline = MLPipeline.__new__(MLPipeline)
+    pipeline.tracking_enabled = True
+    pipeline.ocr_enabled = True
+    pipeline.reid_enabled = False
+    pipeline.model_versions = {'reid': 'none'}
+    pipeline.track_observation_buffer = TrackObservationBuffer()
     pipeline.vehicle_detector = MockVehicleDetector()
     pipeline.tracker = MockTracker()
     pipeline.plate_detector = MockPlateDetector()
@@ -91,6 +99,7 @@ def test_full_video_mocked():
     class MockCap:
         def __init__(self):
             self.frames = 0
+            self.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
         def isOpened(self):
             return True
         def get(self, prop):
@@ -104,16 +113,18 @@ def test_full_video_mocked():
                 return False, None
             self.frames += 1
             # Return dummy frame
-            return True, np.zeros((1080, 1920, 3), dtype=np.uint8)
+            return True, self.frame
         def release(self):
             pass
             
     import cv2
-    cv2.VideoCapture = lambda x: MockCap()
+    monkeypatch.setattr(cv2, "VideoCapture", lambda x: MockCap())
     
     result = asyncio.run(processor.process_video("dummy.mp4", "cam-01"))
     
     assert result["frames_processed"] == 100
-    assert result["ocr_attempts"] == 100
-    assert result["ocr_successes"] == 100
-    assert result["ocr_observations"] == 100
+    # Multiple clear views corroborate the plate while all frames are tracked.
+    assert result["ocr_attempts"] == 12
+    assert result["ocr_successes"] == 12
+    assert result["plate_observations"] == 12
+    assert result["best_plate"] == "UP32AB1234"
