@@ -73,3 +73,120 @@ from Video Analysis. Results are written to the shared database.
 - Files under `state/` (job history, access audit log, retention preview
   tokens) do not survive a restart. Database records do.
 - The EC2 workflow (`.github/workflows/deploy.yml`) is now manual-only.
+
+## Demo data on the hosted database
+
+`scripts/manage_demo.py` writes demonstration rows straight into whatever
+`DATABASE_URL` points at. Render runs with `DATA_MODE=hybrid`, so demo rows
+appear on the hosted site next to real ones. Run it from your own machine (it
+only needs the packages in `requirements-render.txt`); Render itself never runs
+it.
+
+```
+cd backend
+set DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST/neondb?ssl=require
+python scripts/manage_demo.py reset     # remove old demo rows, then seed fresh ones
+python scripts/manage_demo.py clear     # remove demo rows only
+```
+
+Set `DATABASE_URL` in the shell: an environment variable overrides
+`backend/.env`, which points at the local validation database. Use the Neon
+URL in the same `+asyncpg` / `ssl=require` form as on Render. Run
+`alembic upgrade head` first only if Render has never started successfully
+(Render runs migrations on every start).
+
+What `seed` creates, all with `source='demo'`:
+
+- 8 cameras `CAM_01`–`CAM_08` around north Delhi with coordinates.
+- 50 vehicles (`veh_demo_*`), including `UP16OF8031` with a fixed five-camera
+  route on 2026-09-07 (one deliberately noisy OCR reading).
+- Detections, trajectory events and camera transitions for each vehicle,
+  timed within the last ~48 hours of when you run it.
+- Alerts: `LOW_OCR_CONFIDENCE`, `IMPOSSIBLE_TRANSITION` and one
+  `BLACKLIST_MATCH`. The script prints the vehicle/detection totals at the end.
+
+It does not create watchlist entries, OCR reviews, line crossings, users or
+evidence crops.
+
+Safety and idempotency:
+
+- **Use `reset`, not `seed`, when demo data may already exist.** `seed` inserts
+  fixed IDs, so running it twice fails with a duplicate-key error part-way
+  (cameras are committed before the error). `reset` is safe to repeat.
+- `clear` deletes only rows whose `source` is `demo` (alerts, transitions,
+  trajectory events, detections, vehicles, cameras). Real data is not deleted.
+- If a **real** camera already uses an ID `CAM_01`–`CAM_08`, `seed` overwrites
+  its name, coordinates and location with the demo values and keeps it as
+  `real`; `clear` does not restore it. Check the Cameras page first if you have
+  registered real cameras with those IDs.
+- If someone has reviewed a demo detection or acknowledged/resolved a demo
+  alert on the site, `clear`/`reset` fail with a foreign-key error from
+  `plate_reviews` / `alert_actions`, and nothing in that transaction is
+  removed. Delete those audit rows for the demo IDs first, or leave the demo
+  data in place.
+- It is a write to the shared production database: take a Neon branch or
+  backup first if the database holds anything you care about.
+
+## Post-deploy verification
+
+### Automated smoke test
+
+`scripts/smoke_live.py` uses only the Python standard library. By default it
+goes through the Vercel proxy (`https://traffic-monitor-frontend.vercel.app`),
+the same path the browser uses, so it checks the rewrite, the backend and the
+cookie together.
+
+```
+cd backend
+set SMOKE_USERNAME=<account name>
+set SMOKE_PASSWORD=<password>
+python scripts/smoke_live.py                 # through Vercel
+python scripts/smoke_live.py --base-url https://traffic-monitor-api.onrender.com   # backend directly
+python scripts/smoke_live.py --list          # show the checks, send nothing
+```
+
+It waits up to `--wait` seconds (default 120) for `/health` to survive a cold
+start, checks that `/api/v1/cameras` returns 401 without a cookie, logs in,
+inspects the `anpr_session` cookie (Secure, HttpOnly, SameSite, Domain),
+calls `/ready` (database) and the read endpoints behind the dashboard, cameras,
+camera map, evidence, OCR review, alerts, watchlist, reports, line crossings
+and metrics, then logs out and confirms the session is gone. A 200 that is not
+JSON is reported as a failure because it usually means the SPA fallback served
+`index.html` instead of proxying. The password is never printed or put on the
+command line.
+
+Exit codes: `0` all passed, `1` a check failed, `2` `/health` never answered,
+`3` credentials not set (public checks still run). Use a viewer or operator
+account if you can; the audit check accepts 403 for non-administrators.
+
+When testing the Render URL directly, POSTs are sent with
+`Origin: https://traffic-monitor-api.onrender.com`, which is not in
+`CORS_ORIGINS`, so login returns 403. Pass
+`--origin https://traffic-monitor-frontend.vercel.app` in that case.
+
+### Manual browser checklist
+
+Use a fresh private window on https://traffic-monitor-frontend.vercel.app.
+The first load after 15 idle minutes can take 30–60 seconds.
+
+1. Login with a real account; a wrong password shows an error, not a blank page.
+2. Dashboard: vehicle, camera, alert and traffic panels load without errors in
+   the browser console (F12 → Console/Network: no 4xx/5xx on `/api/`).
+3. Cameras and Camera Map: list loads; map markers appear for cameras with
+   coordinates; filters change the result.
+4. Evidence: search by a plate, open a verified journey.
+5. OCR Review: pending queue loads; open a history entry.
+6. Alerts: list and detail load; acknowledge/resolve only with an operator or
+   admin account (viewer gets "Insufficient permissions").
+7. Watchlist: list loads; adding is admin-only.
+8. Reports: generate an evidence report, then **Export CSV** and open the file.
+9. Video Analysis / Processing: on Render these report that ML is disabled
+   (`ML_ENABLED=false`); that is expected.
+10. Reload the page: you stay signed in. Logout: you return to the login form
+    and a reload does not sign you back in.
+11. Safari (or a browser with third-party cookies blocked): repeat steps 1 and
+    10. Because Vercel proxies `/api` and `/health` on the frontend's own
+    domain, the cookie is first-party (host-only on the Vercel domain), so it
+    should work. If it does not, check that the frontend was built with an empty
+    `VITE_API_BASE_URL` (see `frontend/vercel.json`) so requests stay
+    same-origin rather than going to `onrender.com`.
