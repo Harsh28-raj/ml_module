@@ -1,9 +1,9 @@
 name: Deploy to AWS EC2
 
+# Manual only: the backend now deploys to Render (render.yaml, auto-deploy on
+# push). Run this from the Actions tab if an EC2 instance is available again.
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 jobs:
   deploy:
