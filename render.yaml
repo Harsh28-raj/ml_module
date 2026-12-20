@@ -1,0 +1,35 @@
+# Render blueprint: API-only backend that fits the free 512 MB instance.
+# ML is off here (torch/YOLO/EasyOCR need far more memory than 512 MB);
+# process videos on your own machine with the full requirements.txt and the
+# same DATABASE_URL. See docs/RENDER.md.
+services:
+  - type: web
+    name: traffic-monitor-api
+    runtime: python
+    plan: free
+    buildCommand: pip install --no-cache-dir -r requirements-render.txt
+    # Free instances have no pre-deploy step, so migrations run at start.
+    startCommand: alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port $PORT --workers 1 --proxy-headers --forwarded-allow-ips "*"
+    healthCheckPath: /health
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.11.9
+      - key: APP_ENV
+        value: production
+      - key: ML_ENABLED
+        value: "false"
+      - key: DATA_MODE
+        value: hybrid
+      - key: COOKIE_SAMESITE
+        value: none
+      - key: SESSION_SECRET
+        generateValue: true
+      # Set these in the Render dashboard (never commit them):
+      - key: DATABASE_URL
+        sync: false
+      - key: AUTH_ACCOUNTS_JSON
+        sync: false
+      # JSON list, e.g. ["https://your-frontend.vercel.app"]
+      - key: CORS_ORIGINS
+        sync: false
