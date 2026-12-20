@@ -12,10 +12,20 @@ from app.ml.ocr import PlateOCR
 from app.ml.reid import VehicleReID
 from app.ml.best_frame import TrackObservationBuffer
 from app.ml.video_processor import VideoProcessor
+from app.ml.calibration import Calibration, Point, allowed_center
 from app.config import settings
 from app.core.event_bus import event_bus
 
 class MLPipeline:
+    def for_video(self):
+        """Share loaded models, but keep tracker and observation state per upload."""
+        import copy
+        pipeline = copy.copy(self)
+        pipeline.tracker = MultiCameraTracker()
+        pipeline.track_observation_buffer = TrackObservationBuffer()
+        pipeline.debug_crops_saved = 0
+        return pipeline
+
     def __init__(self, config: Dict[str, Any]):
         self.device = config.get('device', 'auto')
         
@@ -79,6 +89,17 @@ class MLPipeline:
     def detect_and_track_with_lost(self, camera_id: str, image) -> Tuple[list, list]:
         """Phase 1 with lost tracks: Run vehicle detection and multi-camera tracking, returning both active and lost tracks."""
         vehicle_detections = self.vehicle_detector.detect(image, conf=0.5)
+        raw_calibration = getattr(self, 'camera_calibration', None)
+        if getattr(self, '_calibration_source', object()) is not raw_calibration:
+            self._calibration_cache = Calibration.model_validate(raw_calibration or {})
+            self._calibration_source = raw_calibration
+        calibration = self._calibration_cache
+        if calibration.enabled:
+            height, width = image.shape[:2]
+            calibration.check_aspect(width, height)
+            vehicle_detections = [detection for detection in vehicle_detections if allowed_center(
+                Point(x=max(0, min(1, (detection['box'][0] + detection['box'][2]) / (2 * width))),
+                      y=max(0, min(1, (detection['box'][1] + detection['box'][3]) / (2 * height)))), calibration)]
         
         if self.tracking_enabled:
             return self.tracker.update(camera_id, vehicle_detections)
@@ -87,121 +108,59 @@ class MLPipeline:
                 d['track_id'] = i + 1
             return vehicle_detections, []
 
-    def extract_plate_observation(self, vehicle_crop: np.ndarray, global_vx: int, global_vy: int, debug_info: dict = None) -> Optional[Dict[str, Any]]:
-        """Run plate detection and OCR on a vehicle crop and return the observation and attempt metrics."""
-        from app.config import settings
-        plate_conf_threshold = settings.MIN_PLATE_CONFIDENCE
-        t1_start = time.time()
-        plate_detections = self.plate_detector.detect(vehicle_crop, conf=plate_conf_threshold)
-        t1_end = time.time()
-        
-        if not hasattr(self, 'debug_crops_saved'):
-            self.debug_crops_saved = 0
-            
-        if debug_info:
-            frame_num = debug_info.get("frame_number", "?")
-            track_id = debug_info.get("track_id", "?")
-            bbox = debug_info.get("vehicle_bbox", [])
-            h, w = vehicle_crop.shape[:2]
-            raw_count = len(plate_detections)
-            raw_confs = [d.get("confidence", 0) for d in plate_detections]
-            
-            log_str = f"DIAGNOSTIC PlateDetector: frame={frame_num} track={track_id} bbox={bbox} crop_size={(w,h)} conf_thresh={plate_conf_threshold} raw_detections={raw_count} raw_confs={raw_confs}"
-            
-            # Save debug crops
-            if self.debug_crops_saved < 10 and w > 0 and h > 0:
-                import os
-                import cv2
-                os.makedirs("debug_plate_crops", exist_ok=True)
-                raw_path = f"debug_plate_crops/{track_id}_frame_{frame_num}_raw.jpg"
-                cv2.imwrite(raw_path, vehicle_crop)
-                self.debug_crops_saved += 1
-                
-                if plate_detections:
-                    annotated_crop = vehicle_crop.copy()
-                    for pd in plate_detections:
-                        bx1, by1, bx2, by2 = pd['box']
-                        cv2.rectangle(annotated_crop, (bx1, by1), (bx2, by2), (0, 255, 0), 2)
-                    anno_path = f"debug_plate_crops/{track_id}_frame_{frame_num}_annotated.jpg"
-                    cv2.imwrite(anno_path, annotated_crop)
-            
-        if not plate_detections:
-            if debug_info:
-                print(f"{log_str} accepted=0 reason='No raw plate detections above threshold'")
+    def extract_plate_candidates(self, vehicle_crop: np.ndarray, global_vx: int,
+                                 global_vy: int) -> list:
+        """Detect plates without spending the OCR budget on the first blurry view."""
+        if vehicle_crop is None or vehicle_crop.size == 0:
+            return []
+        started = time.perf_counter()
+        detections = self.plate_detector.detect(vehicle_crop, conf=settings.MIN_PLATE_CONFIDENCE)
+        duration = time.perf_counter() - started
+        height, width = vehicle_crop.shape[:2]
+        candidates = []
+        for detection in detections:
+            x1, y1, x2, y2 = map(int, detection['box'])
+            x1, y1 = max(0, x1), max(0, y1)
+            x2, y2 = min(width, x2), min(height, y2)
+            w, h = x2 - x1, y2 - y1
+            if w < settings.MIN_OCR_CROP_WIDTH or h < settings.MIN_OCR_CROP_HEIGHT:
+                continue
+            crop = vehicle_crop[y1:y2, x1:x2].copy()
+            gray = cv2.cvtColor(crop, cv2.COLOR_BGR2GRAY) if crop.ndim == 3 else crop
+            sharpness = min(float(cv2.Laplacian(gray, cv2.CV_64F).var()) / 200.0, 1.0)
+            quality = (0.5 * min(w / 160.0, 1.0) + 0.25 * sharpness
+                       + 0.25 * detection.get('confidence', 0.0))
+            # Highly oblique/partial crops often have large area but little legible text.
+            quality *= min(w / h / 2.0, 1.0)
+            if max(w, h) > 768:
+                scale = 768 / max(w, h)
+                crop = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+            bbox = [global_vx + x1, global_vy + y1, global_vx + x2, global_vy + y2]
+            candidates.append({
+                '_crop': crop, 'bbox': bbox, 'plate_bbox': bbox,
+                'plate_detector_confidence': detection.get('confidence', 0.0),
+                'plate_area': w * h, 'quality_score': quality,
+                'timing': {'plate_duration': duration, 'ocr_duration': 0.0},
+            })
+        return candidates
+
+    def recognize_plate_candidate(self, candidate: dict) -> dict:
+        """Return serializable OCR evidence; private image buffers never enter API results."""
+        started = time.perf_counter()
+        text, confidence = self.ocr.read_crop(candidate['_crop']) if self.ocr_enabled else (None, None)
+        return {**{k: v for k, v in candidate.items() if not k.startswith('_')},
+                'ocr_text': text, 'ocr_confidence': confidence,
+                'ocr_attempts': int(self.ocr_enabled),
+                'timing': {**candidate.get('timing', {}),
+                           'ocr_duration': time.perf_counter() - started}}
+
+    def extract_plate_observation(self, vehicle_crop: np.ndarray, global_vx: int,
+                                  global_vy: int, debug_info: dict = None) -> Optional[Dict[str, Any]]:
+        """Single-frame callers use the same crop selection and recognition as video."""
+        candidates = self.extract_plate_candidates(vehicle_crop, global_vx, global_vy)
+        if not candidates:
             return None
-            
-        best_plate = None
-        best_ocr_conf = 0.0
-        best_plate_text = None
-        ocr_attempts_count = 0
-        accepted_count = 0
-        reasons = []
-        
-        if self.ocr_enabled:
-            from app.config import settings
-            ocr_total_time = 0.0
-            for pd in plate_detections:
-                px1, py1, px2, py2 = pd['box']
-                if (px2 - px1) >= settings.MIN_OCR_CROP_WIDTH and (py2 - py1) >= settings.MIN_OCR_CROP_HEIGHT:
-                    plate_crop = vehicle_crop[py1:py2, px1:px2]
-                    
-                    # Optional: compute sharpness of the crop to avoid blurry OCR.
-                    # if cv2.Laplacian(cv2.cvtColor(plate_crop, cv2.COLOR_BGR2GRAY), cv2.CV_64F).var() < 50.0:
-                    #     reasons.append("Crop too blurry")
-                    #     continue
-
-                    ocr_attempts_count += 1
-                    
-                    t2_start = time.time()
-                    text, conf = self.ocr.read_crop(plate_crop)
-                    t2_end = time.time()
-                    ocr_total_time += (t2_end - t2_start)
-                    
-                    if text and conf is not None:
-                        accepted_count += 1
-                        if conf > best_ocr_conf:
-                            best_ocr_conf = conf
-                            best_plate_text = text
-                            best_plate = pd
-                            best_t2_end = t2_end
-                else:
-                    reasons.append(f"Crop too small: {px2-px1}x{py2-py1}")
-                            
-        # Even if OCR fails on the crop, if we haven't found a text, we can still fall back 
-        # to the highest confidence plate detection just to track that a plate was seen.
-        if not best_plate and plate_detections:
-            best_plate = max(plate_detections, key=lambda x: x.get('confidence', 0))
-            reasons.append("Fallback to best plate detection (No OCR match)")
-            accepted_count += 1
-
-        if debug_info:
-            print(f"{log_str} accepted={accepted_count} reason='{', '.join(reasons)}'")
-
-        if best_plate:
-            # Map back to global coordinates
-            bx1, by1, bx2, by2 = best_plate['box']
-            global_plate_box = [global_vx + bx1, global_vy + by1, global_vx + bx2, global_vy + by2]
-            plate_area = (bx2 - bx1) * (by2 - by1)
-            
-            # Simple quality score fallback if not computed externally
-            quality_score = min(plate_area / 5000.0, 1.0)
-            
-            return {
-                "plate_bbox": global_plate_box,
-                "plate_detector_confidence": best_plate.get('confidence', 0.0),
-                "plate_area": plate_area,
-                "ocr_text": best_plate_text,
-                "ocr_confidence": best_ocr_conf,
-                "quality_score": quality_score,
-                "ocr_attempts": ocr_attempts_count,
-                "timing": {
-                    "plate_duration": (t1_end - t1_start),
-                    "ocr_duration": locals().get('ocr_total_time', 0.0)
-                },
-                # For backwards compatibility with old tests if needed
-                "bbox": global_plate_box
-            }
-        return None
+        return self.recognize_plate_candidate(max(candidates, key=lambda c: c['quality_score']))
 
     def extract_identity(self, vehicle_crop: np.ndarray, class_name: str, confidence: float) -> dict:
         """Extract Re-ID from a single best vehicle crop."""
@@ -231,6 +190,8 @@ class MLPipeline:
         
         # 1. Update active tracks
         for tv in tracked_vehicles:
+            if not tv.get('observed', True):
+                continue
             vx1, vy1, vx2, vy2 = tv['box']
             h, w = image.shape[:2]
             vx1, vy1 = max(0, vx1), max(0, vy1)
@@ -240,7 +201,7 @@ class MLPipeline:
                 continue
 
             vehicle_crop = image[vy1:vy2, vx1:vx2]
-            track_id = f"track_{tv['track_id']}"
+            track_id = f"{camera_id}_track_{tv['track_id']}"
             
             # Update best vehicle crop for Re-ID
             self.track_observation_buffer.update_vehicle_frame(
@@ -265,7 +226,8 @@ class MLPipeline:
         # 2. Finalize lost tracks and emit them
         tracks_output = []
         for lt in lost_tracks:
-            track_id = f"track_{lt['track_id']}"
+            track_id = f"{camera_id}_track_{lt['track_id']}"
+            plate_info = self.track_observation_buffer.aggregate_plate_observations(track_id)
             best_data = self.track_observation_buffer.finalize(track_id)
             if not best_data or best_data['best_frame'] is None:
                 continue
@@ -273,7 +235,6 @@ class MLPipeline:
             crop = best_data['best_frame']
             tv_best = best_data['best_detection']
             
-            plate_info = self.track_observation_buffer.aggregate_plate_observations(track_id)
             if not plate_info or plate_info.get('text') is None:
                 plate_info = {"text": None, "confidence": None, "bbox": None, "observations": []}
                 

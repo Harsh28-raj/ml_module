@@ -93,7 +93,9 @@ class PlateDetector:
         height, width = image.shape[:2]
 
         boxes = []
-        for result in self.model.predict(source=image, conf=conf, device=self.device, verbose=False):
+        with self._lock:
+            results = self.model.predict(source=image, conf=conf, device=self.device, verbose=False)
+        for result in results:
             for box in result.boxes:
                 x1, y1, x2, y2 = (int(v) for v in box.xyxy[0].tolist())
 

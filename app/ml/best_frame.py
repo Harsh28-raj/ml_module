@@ -6,6 +6,7 @@ import logging
 logger = logging.getLogger(__name__)
 
 import re
+from app.ml.ocr import STANDARD_PATTERNS
 
 def normalize_plate_text(text: str) -> str:
     """Strips whitespace, converts to uppercase, and removes non-alphanumeric characters."""
@@ -96,11 +97,34 @@ class TrackObservationBuffer:
             obs_list.sort(key=lambda x: x.get('quality_score', x.get('ocr_confidence', 0.0)), reverse=True)
             self.tracks[track_id]['observations'] = obs_list[:self.max_observations]
 
+    def add_plate_candidate(self, track_id: str, candidate: Dict[str, Any], limit: int):
+        """Retain a bounded set of clear plate crops, including better late views.
+
+        Candidates are sampled at distinct video times by VideoProcessor. Only one
+        detection per frame can vote, even if the detector returns overlapping boxes.
+        """
+        track = self.tracks.get(track_id)
+        if track is None:
+            return
+        candidates = track.setdefault('plate_candidates', [])
+        frame = candidate.get('frame_number')
+        previous = next((c for c in candidates if c.get('frame_number') == frame), None)
+        if previous is not None:
+            if previous['quality_score'] >= candidate['quality_score']:
+                return
+            candidates[:] = [c for c in candidates if c is not previous]
+        candidates.append(candidate)
+        candidates.sort(key=lambda c: c['quality_score'], reverse=True)
+        del candidates[max(1, limit):]
+
     def aggregate_plate_observations(self, track_id: str) -> Dict[str, Any]:
         """Compute the final plate text using deterministic weighted consensus."""
         track_data = self.tracks.get(track_id)
+        empty = {"text": None, "confidence": None, "candidate_text": None,
+                 "status": "unreadable", "support": 0, "agreement": 0.0,
+                 "bbox": None, "observations": []}
         if not track_data or not track_data['observations']:
-            return {"text": None, "confidence": None, "observations": []}
+            return empty
             
         obs_list = track_data['observations']
         
@@ -119,7 +143,7 @@ class TrackObservationBuffer:
             if conf < self.min_ocr_confidence:
                 continue
                 
-            if not norm_text or len(norm_text) < 6:
+            if not any(pattern.fullmatch(norm_text) for pattern in STANDARD_PATTERNS):
                 continue
                 
             pd_conf = obs.get('plate_detector_confidence', 0.5)
@@ -130,22 +154,36 @@ class TrackObservationBuffer:
             weighted_score = (conf * 0.6) + (pd_conf * 0.2) + (q_score * 0.2)
             
             if norm_text not in text_scores:
-                text_scores[norm_text] = {"total_weighted_score": 0.0, "count": 0, "max_conf": 0.0}
+                text_scores[norm_text] = {"total_weighted_score": 0.0, "count": 0,
+                                          "confidence_sum": 0.0, "best": obs}
                 
             text_scores[norm_text]["total_weighted_score"] += weighted_score
             text_scores[norm_text]["count"] += 1
-            text_scores[norm_text]["max_conf"] = max(text_scores[norm_text]["max_conf"], conf)
+            text_scores[norm_text]["confidence_sum"] += conf
+            if conf > text_scores[norm_text]['best'].get('ocr_confidence', 0):
+                text_scores[norm_text]['best'] = obs
                 
         if not text_scores:
-            return {"text": None, "confidence": None, "observations": obs_list}
+            return {**empty, "observations": obs_list,
+                    "status": "needs_review" if any(o.get('ocr_text') for o in obs_list) else "unreadable"}
             
         # Select the text with the highest total weighted consensus score
         best_text = max(text_scores.keys(), key=lambda t: text_scores[t]["total_weighted_score"])
-        best_conf = text_scores[best_text]["max_conf"]
+        winner = text_scores[best_text]
+        best_conf = winner['confidence_sum'] / winner['count']
+        agreement = winner['total_weighted_score'] / sum(s['total_weighted_score'] for s in text_scores.values())
+        # OCR confidence is not an accuracy guarantee. Require independent frames
+        # to agree; retain rejected evidence for inspection without assigning identity.
+        accepted = winner['count'] >= 2 and agreement >= 0.6 and best_conf >= 0.55
         
         return {
-            "text": best_text,
+            "text": best_text if accepted else None,
+            "candidate_text": best_text,
             "confidence": best_conf,
+            "status": "consensus" if accepted else "needs_review",
+            "support": winner['count'],
+            "agreement": agreement,
+            "bbox": winner['best'].get('bbox'),
             "observations": obs_list
         }
 

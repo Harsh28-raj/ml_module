@@ -16,18 +16,22 @@ def box_iou(boxA, boxB):
     return interArea / float(boxAArea + boxBArea - interArea)
 
 class Track:
-    def __init__(self, track_id, box, class_id, class_name):
+    def __init__(self, track_id, box, class_id, class_name, confidence=0.0):
         self.track_id = track_id
         self.box = box
         self.class_id = class_id
         self.class_name = class_name
+        self.confidence = confidence
         self.time_since_update = 0
         self.hits = 1
 
-    def update(self, box):
+    def update(self, box, confidence=None, class_id=None, class_name=None):
         self.box = box
         self.time_since_update = 0
         self.hits += 1
+        if confidence is not None: self.confidence = confidence
+        if class_id is not None: self.class_id = class_id
+        if class_name is not None: self.class_name = class_name
 
 class IOUTracker:
     def __init__(self, max_age=3, min_hits=3, iou_threshold=0.3):
@@ -53,7 +57,10 @@ class IOUTracker:
                         'track_id': t.track_id,
                         'box': t.box,
                         'class_id': t.class_id,
-                        'class_name': t.class_name
+                        'class_name': t.class_name,
+                        'confidence': t.confidence,
+                        'observed': t.time_since_update == 0,
+                        'frames_since_detection': t.time_since_update
                     })
             
             lost_track_info = []
@@ -62,7 +69,10 @@ class IOUTracker:
                     'track_id': t.track_id,
                     'box': t.box,
                     'class_id': t.class_id,
-                    'class_name': t.class_name
+                    'class_name': t.class_name,
+                        'confidence': t.confidence,
+                        'observed': t.time_since_update == 0,
+                        'frames_since_detection': t.time_since_update
                 })
             
             return active_tracks, lost_track_info
@@ -101,12 +111,14 @@ class IOUTracker:
 
         # Update matched tracks
         for t_idx, d_idx in matched_indices:
-            self.tracks[t_idx].update(detections[d_idx]['box'])
+            detection = detections[d_idx]
+            self.tracks[t_idx].update(detection['box'], detection.get('confidence'),
+                                      detection.get('class_id'), detection.get('class_name'))
 
         # Create new tracks
         for d_idx in unmatched_detections:
             det = detections[d_idx]
-            self.tracks.append(Track(self.next_id, det['box'], det['class_id'], det.get('class_name')))
+            self.tracks.append(Track(self.next_id, det['box'], det['class_id'], det.get('class_name'), det.get('confidence',0.0)))
             self.next_id += 1
 
         # Remove dead tracks and capture lost ones
@@ -121,7 +133,10 @@ class IOUTracker:
                     'track_id': t.track_id,
                     'box': t.box,
                     'class_id': t.class_id,
-                    'class_name': t.class_name
+                    'class_name': t.class_name,
+                        'confidence': t.confidence,
+                        'observed': t.time_since_update == 0,
+                        'frames_since_detection': t.time_since_update
                 })
         
         # Return lost tracks with their info
@@ -131,7 +146,10 @@ class IOUTracker:
                 'track_id': t.track_id,
                 'box': t.box,
                 'class_id': t.class_id,
-                'class_name': t.class_name
+                'class_name': t.class_name,
+                        'confidence': t.confidence,
+                        'observed': t.time_since_update == 0,
+                        'frames_since_detection': t.time_since_update
             })
         
         return active_tracks, lost_track_info

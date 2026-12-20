@@ -1,10 +1,12 @@
 from pathlib import Path
 from ultralytics import YOLO
+import threading
 
 class VehicleDetector:
     def __init__(self, model_name: str = 'yolov8n.pt', device: str = 'auto'):
         # Will automatically download to current directory or use existing if present
         self.model = YOLO(model_name)
+        self._lock = threading.Lock()
         
         self.device = None
         if device.lower() in ('cuda', 'auto'):
@@ -27,7 +29,8 @@ class VehicleDetector:
         """
         detections = []
         # predict on the specified classes only to save processing if possible, or filter post-prediction
-        results = self.model.predict(source=image, conf=conf, device=self.device, classes=self.vehicle_classes, verbose=False)
+        with self._lock:
+            results = self.model.predict(source=image, conf=conf, device=self.device, classes=self.vehicle_classes, verbose=False)
         
         for result in results:
             for box in result.boxes:
