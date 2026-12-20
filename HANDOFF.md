@@ -1,5 +1,7 @@
 # ANPR ML Module — Backend Handoff
 
+> Historical document: the entry point, routes, tracking status, and deployment details below may be obsolete. Use [README.md](README.md) and [docs/PRODUCTION.md](docs/PRODUCTION.md) for current guidance. The benchmark figures below describe an earlier evaluation, not a production guarantee.
+
 **Status:** API contract stable and ready to integrate. Detection is strong; end-to-end plate reading is not yet production-grade. Read [Known issues](#7-known-issues) before relying on the accuracy numbers.
 
 **Last verified:** 2026-09-04
