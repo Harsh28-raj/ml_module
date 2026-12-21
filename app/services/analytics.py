@@ -8,9 +8,13 @@ from app.services.filtering import get_source_filter
 
 class AnalyticsEngine:
     async def get_peak_hours(self, session: AsyncSession) -> List[Dict[str, Any]]:
-        # Hourly aggregation
+        # Hour of day in the analytics time zone, so rush hours line up with
+        # local clock time rather than UTC.
+        timestamp = Detection.timestamp
+        if session.bind.dialect.name == 'postgresql':
+            timestamp = func.timezone(settings.ANALYTICS_TIMEZONE, Detection.timestamp)
         query = select(
-            func.extract('hour', Detection.timestamp).label('hour'),
+            func.extract('hour', timestamp).label('hour'),
             func.count(Detection.id).label('count')
         ).where(get_source_filter(Detection))\
          .group_by('hour').order_by('hour')
@@ -52,6 +56,7 @@ class AnalyticsEngine:
         
         return {
             "total_vehicles": total_vehicles,
+            "timezone": settings.ANALYTICS_TIMEZONE,
             "peak_hours": await self.get_peak_hours(session),
             "popular_routes": await self.get_popular_routes(session),
             "traffic_density": await self.get_traffic_density(session)

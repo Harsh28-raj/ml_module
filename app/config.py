@@ -65,6 +65,8 @@ class Settings(BaseSettings):
     
     # Data Mode
     DATA_MODE: str = os.getenv("DATA_MODE", "hybrid") # "real", "demo", "hybrid"
+    # IANA zone for hour-of-day analytics; timestamps are stored in UTC.
+    ANALYTICS_TIMEZONE: str = "Asia/Kolkata"
     # Video Optimization & Real-Time Event Thresholds (1 FPS for ultra-fast SIH judge demo)
     VIDEO_PROCESS_FPS: int = int(os.getenv("VIDEO_PROCESS_FPS", 1))
     PLATE_CHECK_INTERVAL_SECONDS: float = float(os.getenv("PLATE_CHECK_INTERVAL_SECONDS", 0.1))
@@ -102,6 +104,17 @@ class Settings(BaseSettings):
     def _normalize_origins(cls, value: list[str]) -> list[str]:
         # Browsers send Origin without a trailing slash or path.
         return [origin.rstrip('/') for origin in value]
+
+    @field_validator('ANALYTICS_TIMEZONE')
+    @classmethod
+    def _check_timezone(cls, value: str) -> str:
+        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+        value = value.strip()
+        try:  # fail at startup rather than on every analytics request
+            ZoneInfo(value)
+        except (ZoneInfoNotFoundError, ValueError) as error:
+            raise ValueError(f'Unknown time zone {value!r}') from error
+        return value
 
     @field_validator('AUTH_ACCOUNTS_JSON')
     @classmethod
