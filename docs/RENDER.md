@@ -46,12 +46,17 @@ restarts the service.
 
 ## 3. Point the frontend at it
 
-Build the frontend with `VITE_API_BASE_URL=https://<service>.onrender.com`
-and add the frontend's URL to `CORS_ORIGINS`. Frontend and backend are on
-different sites, so the session cookie is sent as `SameSite=None; Secure`
-(`COOKIE_SAMESITE=none`). Browsers that block third-party cookies (Safari by
-default, some privacy modes) will not keep the login; serving the API through
-the frontend's domain (a rewrite/proxy) avoids this.
+The Vercel frontend proxies the API through its own domain: `frontend/vercel.json`
+builds with an empty `VITE_API_BASE_URL` (relative `/api` paths) and rewrites
+`/api/*` and `/health` to `https://traffic-monitor-api.onrender.com`. The
+browser therefore only talks to the frontend's domain and the session cookie
+is first-party, so Safari and browsers that block third-party cookies keep the
+login. If the Render service URL changes, update the rewrites in `vercel.json`.
+
+Still add the frontend's URL to `CORS_ORIGINS`: the backend checks the `Origin`
+header on state-changing requests. `COOKIE_SAMESITE=none` stays harmless behind
+the proxy and is only needed if the frontend ever calls the Render URL directly
+(a build with `VITE_API_BASE_URL=https://<service>.onrender.com`).
 
 ## 4. Process videos locally
 
