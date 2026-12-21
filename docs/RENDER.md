@@ -48,7 +48,7 @@ restarts the service.
 
 The Vercel frontend proxies the API through its own domain: `frontend/vercel.json`
 builds with an empty `VITE_API_BASE_URL` (relative `/api` paths) and rewrites
-`/api/*` and `/health` to `https://traffic-monitor-api.onrender.com`. The
+`/api/*` and `/health` to `https://traffic-monitor-api-gkbj.onrender.com`. The
 browser therefore only talks to the frontend's domain and the session cookie
 is first-party, so Safari and browsers that block third-party cookies keep the
 login. If the Render service URL changes, update the rewrites in `vercel.json`.
@@ -182,7 +182,7 @@ cd backend
 set SMOKE_USERNAME=<account name>
 set SMOKE_PASSWORD=<password>
 python scripts/smoke_live.py                 # through Vercel
-python scripts/smoke_live.py --base-url https://traffic-monitor-api.onrender.com   # backend directly
+python scripts/smoke_live.py --base-url https://traffic-monitor-api-gkbj.onrender.com   # backend directly
 python scripts/smoke_live.py --list          # show the checks, send nothing
 ```
 
@@ -201,7 +201,7 @@ Exit codes: `0` all passed, `1` a check failed, `2` `/health` never answered,
 account if you can; the audit check accepts 403 for non-administrators.
 
 When testing the Render URL directly, POSTs are sent with
-`Origin: https://traffic-monitor-api.onrender.com`, which is not in
+`Origin: https://traffic-monitor-api-gkbj.onrender.com`, which is not in
 `CORS_ORIGINS`, so login returns 403. Pass
 `--origin https://traffic-monitor-frontend.vercel.app` in that case.
 
