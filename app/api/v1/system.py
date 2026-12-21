@@ -27,7 +27,9 @@ def system_metrics():
             return _cached
         memory=psutil.virtual_memory()
         cpu=_process.cpu_percent(interval=None)
-        disk=shutil.disk_usage(Path('state').resolve())
+        state_dir=Path('state').resolve()
+        state_dir.mkdir(parents=True,exist_ok=True)  # fresh disks (Render) start without it
+        disk=shutil.disk_usage(state_dir)
         _cached={'timestamp':datetime.now(timezone.utc).isoformat(),
                  'process_rss_bytes':_process.memory_info().rss,
                  'host_total_memory_bytes':memory.total,'host_available_memory_bytes':memory.available,
