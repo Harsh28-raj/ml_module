@@ -22,17 +22,24 @@ import io
 import random
 import sys
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from PIL import Image, ImageDraw, ImageFilter, ImageFont  # noqa: E402
-from sqlalchemy import delete, select, update  # noqa: E402
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
+from sqlalchemy import delete, select, update
 
-from app.database.database import async_session_maker  # noqa: E402
-from app.database.models import (  # noqa: E402
-    Alert, BlacklistedVehicle, Camera, Detection, LineCrossing, PlateReview, Vehicle, WatchlistAudit,
+from app.database.database import async_session_maker
+from app.database.models import (
+    Alert,
+    BlacklistedVehicle,
+    Camera,
+    Detection,
+    LineCrossing,
+    PlateReview,
+    Vehicle,
+    WatchlistAudit,
 )
 
 REVIEWER = 'demo-seed'
@@ -90,7 +97,7 @@ async def clear(db):
 
 async def seed(db):
     rng = random.Random(42)
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     vehicles = {v.id: v for v in await db.scalars(select(Vehicle).where(Vehicle.source == 'demo').order_by(Vehicle.id))}
     detections = list(await db.scalars(select(Detection).where(Detection.source == 'demo').order_by(Detection.timestamp)))
     if not detections:
