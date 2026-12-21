@@ -207,7 +207,9 @@ async def decode_uploaded_image(file: UploadFile):
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    # ml_enabled lets the UI explain up front that video/image analysis is
+    # off on an API-only deployment instead of after a failed upload.
+    return {"status": "ok", "ml_enabled": settings.ML_ENABLED}
 
 @app.get("/ready")
 async def ready():

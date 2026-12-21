@@ -31,3 +31,11 @@ def test_cross_site_cookie_is_secure(monkeypatch):
     cookie = response.headers['set-cookie'].lower()
     assert response.status_code == 200
     assert 'samesite=none' in cookie and 'secure' in cookie
+
+
+def test_health_reports_whether_ml_is_enabled(monkeypatch):
+    from app import main
+    monkeypatch.setattr(settings, 'ML_ENABLED', False)
+    assert main.health() == {'status': 'ok', 'ml_enabled': False}
+    monkeypatch.setattr(settings, 'ML_ENABLED', True)
+    assert main.health()['ml_enabled'] is True
