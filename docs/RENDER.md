@@ -126,8 +126,9 @@ it.
 ```
 cd backend
 set DATABASE_URL=postgresql+asyncpg://USER:PASSWORD@HOST/neondb?ssl=require
-python scripts/manage_demo.py reset     # remove old demo rows, then seed fresh ones
-python scripts/manage_demo.py clear     # remove demo rows only
+python scripts/seed_demo_extras.py clear   # remove the extras first (reviews block the reset)
+python scripts/manage_demo.py reset        # remove old demo rows, then seed fresh ones
+python scripts/seed_demo_extras.py seed    # add history, plate images, reviews, watchlist, crossings
 ```
 
 Set `DATABASE_URL` in the shell: an environment variable overrides
@@ -140,14 +141,16 @@ What `seed` creates, all with `source='demo'`:
 
 - 8 cameras `CAM_01`–`CAM_08` around north Delhi with coordinates.
 - 50 vehicles (`veh_demo_*`), including `UP16OF8031` with a fixed five-camera
-  route on 2026-09-07 (one deliberately noisy OCR reading).
+  route (one deliberately noisy OCR reading).
 - Detections, trajectory events and camera transitions for each vehicle,
   timed within the last ~48 hours of when you run it.
 - Alerts: `LOW_OCR_CONFIDENCE`, `IMPOSSIBLE_TRANSITION` and one
   `BLACKLIST_MATCH`. The script prints the vehicle/detection totals at the end.
 
-It does not create watchlist entries, OCR reviews, line crossings, users or
-evidence crops.
+`manage_demo.py` does not create watchlist entries, OCR reviews, line crossings,
+evidence images or users. `seed_demo_extras.py seed` adds all of those except
+users, plus 30 days of earlier sightings, on top of the demo rows. To remove
+everything, run `seed_demo_extras.py clear` and then `manage_demo.py clear`.
 
 Safety and idempotency:
 
@@ -160,11 +163,9 @@ Safety and idempotency:
   its name, coordinates and location with the demo values and keeps it as
   `real`; `clear` does not restore it. Check the Cameras page first if you have
   registered real cameras with those IDs.
-- If someone has reviewed a demo detection or acknowledged/resolved a demo
-  alert on the site, `clear`/`reset` fail with a foreign-key error from
-  `plate_reviews` / `alert_actions`, and nothing in that transaction is
-  removed. Delete those audit rows for the demo IDs first, or leave the demo
-  data in place.
+- `manage_demo.py clear`/`reset` fail with a foreign-key error while demo
+  detections have reviews or demo alerts have actions, including ones made on
+  the site. Running `seed_demo_extras.py clear` first removes both.
 - It is a write to the shared production database: take a Neon branch or
   backup first if the database holds anything you care about.
 

@@ -203,10 +203,13 @@ Existing local bootstrap credentials may be in `state/INITIAL_LOGIN.txt`; they a
 ### Demo data
 
 ```powershell
-python scripts/manage_demo.py seed    # or: clear | reset
+# load, or reload with fresh timestamps
+python scripts/seed_demo_extras.py clear
+python scripts/manage_demo.py reset
+python scripts/seed_demo_extras.py seed
 ```
 
-`scripts/manage_demo.py` seeds or clears the demo data set (Delhi cameras, vehicles, detections, trajectories and alerts) in the database named by `DATABASE_URL`; the other `scripts/seed_*` scripts add further demo records. Run it only against a database where demo data is intended.
+`scripts/manage_demo.py` seeds or clears the demo data set (Delhi cameras, vehicles, detections, trajectories and alerts) in the database named by `DATABASE_URL`. `scripts/seed_demo_extras.py` runs on top of it and adds 30 days of history, synthetic plate images labelled *DEMO*, OCR reviews, watchlist entries, alert history and line crossings; its `clear` must run before `manage_demo.py reset` or `clear`. Everything is stored with `source='demo'`. Run both only against a database where demo data is intended.
 
 ## Configuration
 
