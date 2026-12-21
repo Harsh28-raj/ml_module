@@ -96,7 +96,12 @@ def plate_image(plate, rng):
     draw.rectangle([1, 1, 198, 54], outline=(20, 20, 20), width=3)
     draw.rectangle([4, 4, 20, 51], fill=(30, 70, 160))
     draw.text((7, 21), 'IND', fill='white', font=TAG_FONT)
-    draw.text((26, 10), plate, fill=(15, 15, 15), font=PLATE_FONT)
+    plate_font, size = PLATE_FONT, 30
+    while size > 12 and draw.textlength(plate, font=plate_font) > 168:  # fit between the IND strip and the edge
+        size -= 1
+        plate_font = font(size)
+    width = draw.textlength(plate, font=plate_font)
+    draw.text((24 + (172 - width) / 2, 28), plate, fill=(15, 15, 15), font=plate_font, anchor='lm')
     draw.text((160, 42), 'DEMO', fill=(200, 30, 30), font=TAG_FONT)
     image = image.rotate(rng.uniform(-4, 4), expand=False, fillcolor=(90, 90, 90))
     image = image.filter(ImageFilter.GaussianBlur(rng.uniform(0.3, 1.1)))
