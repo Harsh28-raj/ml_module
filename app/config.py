@@ -1,11 +1,21 @@
+import json
 import os
-from pydantic_settings import BaseSettings
+from importlib.util import find_spec
+from typing import Annotated
+from pydantic_settings import BaseSettings, NoDecode
 from pydantic import Field, field_validator
 
 from app.database.url import normalize_database_url
 
+
+def _ml_installed() -> bool:
+    """True when the ML stack (requirements.txt) is installed."""
+    return all(find_spec(name) is not None for name in ('torch', 'ultralytics'))
+
 class Settings(BaseSettings):
-    STREAM_HOSTS: list[str] = []
+    # List settings accept a JSON list or a comma-separated string, so a plain
+    # URL pasted into a hosting dashboard does not stop the service starting.
+    STREAM_HOSTS: Annotated[list[str], NoDecode] = []
     MAX_UPLOAD_BYTES: int = 250 * 1024 * 1024
     MAX_IMAGE_BYTES: int = Field(default=10 * 1024 * 1024, ge=1)
     MAX_IMAGE_PIXELS: int = Field(default=20_000_000, ge=1)
@@ -13,7 +23,7 @@ class Settings(BaseSettings):
     MIN_FREE_DISK_BYTES: int = Field(default=512 * 1024**2, ge=0)
     MAX_VIDEO_SECONDS: int = Field(default=600, ge=1, le=86400)
     MAX_DECODED_FRAMES: int = Field(default=18000, ge=1)
-    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     # App Config
     APP_ENV: str = os.getenv("APP_ENV", "development")
     APP_HOST: str = os.getenv("APP_HOST", "0.0.0.0")
@@ -38,7 +48,9 @@ class Settings(BaseSettings):
 
     # ML Config. ML_ENABLED=false runs the API without loading torch/YOLO/OCR
     # (dashboard, search, review, reports still work; processing endpoints 503).
-    ML_ENABLED: bool = True
+    # Defaults to on only when torch/ultralytics are installed, so an API-only
+    # install (requirements-render.txt) starts even if ML_ENABLED is unset.
+    ML_ENABLED: bool = Field(default_factory=_ml_installed)
     DEVICE: str = os.getenv("DEVICE", "auto")
     YOLO_MODEL_PATH: str = os.getenv("YOLO_MODEL_PATH", "models/best.pt")
     OCR_ENABLED: bool = os.getenv("OCR_ENABLED", "true").lower() == "true"
@@ -74,6 +86,42 @@ class Settings(BaseSettings):
     # Recycle before managed hosts (Neon, PgBouncer) drop idle connections.
     DB_POOL_RECYCLE_SECONDS: int = Field(default=300, ge=-1)
     
+    @field_validator('STREAM_HOSTS', 'CORS_ORIGINS', mode='before')
+    @classmethod
+    def _parse_list(cls, value):
+        if isinstance(value, str):
+            text = value.strip()
+            if text.startswith('['):
+                value = json.loads(text)
+            else:
+                value = [item for item in text.split(',')]
+        return [str(item).strip().strip('\'"') for item in value if str(item).strip()]
+
+    @field_validator('CORS_ORIGINS')
+    @classmethod
+    def _normalize_origins(cls, value: list[str]) -> list[str]:
+        # Browsers send Origin without a trailing slash or path.
+        return [origin.rstrip('/') for origin in value]
+
+    @field_validator('AUTH_ACCOUNTS_JSON')
+    @classmethod
+    def _check_accounts_json(cls, value: str) -> str:
+        value = value.strip()
+        # Accept a paste of the whole create_account --print-env output line.
+        if value.startswith('AUTH_ACCOUNTS_JSON='):
+            value = value[len('AUTH_ACCOUNTS_JSON='):]
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in '\'"':
+            value = value[1:-1]
+        if value:
+            try:
+                parsed = json.loads(value)
+            except json.JSONDecodeError as exc:
+                raise ValueError(f'AUTH_ACCOUNTS_JSON is not valid JSON ({exc.msg}); paste the value '
+                                 'printed by scripts.create_account --print-env') from None
+            if not isinstance(parsed, dict):
+                raise ValueError('AUTH_ACCOUNTS_JSON must be a JSON object of accounts')
+        return value
+
     @field_validator('DATABASE_URL')
     @classmethod
     def _normalize_database_url(cls, value: str) -> str:
