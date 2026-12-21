@@ -133,8 +133,10 @@ def trip_start(now, rng):
 
 
 async def clear(db):
+    # Includes actions taken by real users on the site: they would block manage_demo.py reset.
+    demo_alerts = select(Alert.id).where(Alert.source == 'demo')
     await db.execute(delete(AlertAction).where(or_(AlertAction.reviewer == REVIEWER,
-                                                   AlertAction.alert_id.like('alert_demoh_%'))))
+                                                   AlertAction.alert_id.in_(demo_alerts))))
     await db.execute(delete(Alert).where(Alert.source == 'demo', Alert.id.like('alert_demoh_%')))
     demo_ids = select(Detection.id).where(Detection.source == 'demo')
     await db.execute(delete(PlateReview).where(PlateReview.detection_id.in_(demo_ids)))
