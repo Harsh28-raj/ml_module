@@ -9,7 +9,7 @@ Usage (from the backend folder):
     set SMOKE_USERNAME=<account name>
     set SMOKE_PASSWORD=<password>          # never passed on the command line
     python scripts/smoke_live.py
-    python scripts/smoke_live.py --base-url https://traffic-monitor-api.onrender.com
+    python scripts/smoke_live.py --base-url https://traffic-monitor-api-gkbj.onrender.com
     python scripts/smoke_live.py --list    # show the checks, send nothing
 
 Exit codes: 0 all checks passed, 1 a check failed, 2 the site never became
@@ -78,7 +78,7 @@ AUTH_CHECKS = [
     ('ocr review queue', '/api/v1/reviews?status=pending&skip=0&limit=30', page(), (200,)),
     ('watchlist', '/api/v1/watchlist?skip=0&limit=30', page(), (200,)),
     ('reports/evidence', '/api/v1/reports/evidence?limit=200', page('generated_at', 'limited'), (200,)),
-    ('line crossings', '/api/v1/analytics/line-crossings', page('limited'), (200,)),
+    ('line crossings', '/api/v1/analytics/line-crossings', has_keys('items', 'limited'), (200,)),
     ('system metrics', '/api/v1/system/metrics', has_keys('process_rss_bytes'), (200,)),
     # Admin-only; 403 is the correct answer for operator/viewer accounts.
     ('audit (admin only)', '/api/v1/audit?skip=0&limit=50', any_json, (200, 403)),
