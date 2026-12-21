@@ -9,6 +9,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from app.config import settings
 
@@ -76,7 +77,10 @@ async def login(credentials: Credentials, request: Request, response: Response):
     attempts.append(now)
     account = accounts().get(credentials.username)
     # Perform the same expensive hash for unknown names.
-    hashed = password_hash(credentials.password, account['salt'] if account else '00' * 16)
+    # 600k PBKDF2 rounds take seconds on a shared 0.1 CPU host; hash in a
+    # worker thread so the event loop keeps answering health checks meanwhile.
+    hashed = await run_in_threadpool(password_hash, credentials.password,
+                                     account['salt'] if account else '00' * 16)
     if not account or not hmac.compare_digest(hashed, account['hash']):
         raise HTTPException(401, 'Incorrect username or password')
     payload = base64.urlsafe_b64encode(json.dumps({

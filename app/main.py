@@ -118,14 +118,14 @@ async def run_video_job(job_id, metadata):
 async def lifespan(app: FastAPI):
     global ml_pipeline
     if not settings.ML_ENABLED:
-        print("ML_ENABLED=false: serving API without ML models (processing endpoints return 503).")
+        print("ML_ENABLED=false: serving API without ML models (processing endpoints return 503).", flush=True)
         await job_manager.start()
         yield
         await job_manager.stop()
         return
 
     from app.ml.pipeline import MLPipeline
-    print("Loading ML models. This may take a moment...")
+    print("Loading ML models. This may take a moment...", flush=True)
 
     config = {
         "device": settings.DEVICE,
@@ -135,7 +135,7 @@ async def lifespan(app: FastAPI):
         "reid_enabled": settings.REID_ENABLED,
     }
     ml_pipeline = MLPipeline(config)
-    print("ML pipeline loaded and ready.")
+    print("ML pipeline loaded and ready.", flush=True)
     
     # Start the Job Manager
     job_manager.recover = run_video_job
