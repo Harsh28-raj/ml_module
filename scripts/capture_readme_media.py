@@ -39,7 +39,7 @@ PAGES = [
     ('camera-map', '/camera-map', 'Camera map'),
     ('live-cameras', '/live', 'Live cameras'),
     ('analytics', '/analytics', 'Traffic analytics'),
-    ('vehicle-tracking', '/vehicles', 'Vehicle tracking and trajectory'),
+    ('vehicle-tracking', '/vehicles?plate=UP16OF8031', 'Vehicle tracking and trajectory'),
     ('ocr-review', '/ocr-review', 'OCR review'),
     ('evidence', '/evidence', 'Evidence search'),
     ('alerts', '/alerts', 'Alerts'),
@@ -94,7 +94,19 @@ def login(page: Page, base: str, username: str, password: str) -> None:
     page.get_by_label('Password', exact=True).fill(password)
     page.get_by_role('button', name='Sign in').click()
     # Render free tier may cold start: allow ~150 s for the login to complete.
-    page.get_by_role('button', name='Sign out').wait_for(timeout=150_000)
+    page.get_by_role('button', name='User menu').wait_for(timeout=150_000)
+    settle(page)
+
+
+def show_content(page: Page, slug: str) -> None:
+    """Read-only clicks for pages that start empty until the user asks for something."""
+    if slug == 'reports':
+        page.get_by_role('button', name='Generate Report').click()
+    elif slug == 'ai-query':
+        page.get_by_role('button', name='Search plate UP16').click()
+    else:
+        return
+    page.wait_for_timeout(1000)
     settle(page)
 
 
@@ -102,12 +114,12 @@ def save_png(src: Path, dest: Path) -> None:
     img = Image.open(src).convert('RGB')
     for width in (img.width, 1280, 1120):
         im = img if width == img.width else img.resize((width, round(img.height * width / img.width)), Image.LANCZOS)
-        q = im.quantize(colors=256, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        q = im.quantize(colors=256, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE)
         q.save(dest, optimize=True)
         if dest.stat().st_size <= MAX_PNG_BYTES:
             return
     # Still too large (photo-heavy page such as map tiles): fewer colours.
-    im.quantize(colors=96, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE).save(dest, optimize=True)
+    im.quantize(colors=96, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE).save(dest, optimize=True)
 
 
 def build_gif(frames: list[Path], dest: Path, width: int = 960, ms: int = 1400) -> None:
@@ -115,7 +127,7 @@ def build_gif(frames: list[Path], dest: Path, width: int = 960, ms: int = 1400) 
     for f in frames:
         im = Image.open(f).convert('RGB')
         im = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
-        images.append(im.quantize(colors=128, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE))
+        images.append(im.quantize(colors=128, method=Image.Quantize.FASTOCTREE, dither=Image.Dither.NONE))
     images[0].save(dest, save_all=True, append_images=images[1:], duration=ms, loop=0, optimize=True, disposal=1)
 
 
@@ -161,6 +173,7 @@ def main() -> int:
         for slug, route, title in PAGES:
             page.goto(base + route, wait_until='domcontentloaded', timeout=90_000)
             settle(page, 2500 if slug in ('camera-map', 'live-cameras') else 1500)
+            show_content(page, slug)
             raw = tmp / f'{slug}.png'
             page.screenshot(path=str(raw))
             save_png(raw, shots / f'{slug}.png')
@@ -202,6 +215,7 @@ def main() -> int:
                 route = next(r for s, r, _ in PAGES if s == slug)
                 vpage.goto(base + route, wait_until='domcontentloaded', timeout=90_000)
                 settle(vpage, 1200)
+                show_content(vpage, slug)
                 vpage.mouse.move(700, 450)
                 for _ in range(3):
                     vpage.mouse.wheel(0, 250)
