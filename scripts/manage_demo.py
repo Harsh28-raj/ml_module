@@ -146,17 +146,24 @@ async def seed_demo_data(session):
     session.add_all(vehicles_data)
     await session.commit()
 
-    # 3. Special Trajectory for UP16OF8031
+    # 3. Special Trajectory for UP16OF8031: yesterday's evening run, 16:05 IST
+    # (10:35 UTC), so it stays recent whenever the demo is reset.
+    journey_start = (now - timedelta(days=1)).replace(hour=10, minute=35, second=0, microsecond=0)
     target_route = [
-        {"cam": "CAM_01", "lat": 28.7041, "lng": 77.1025, "ts": "2026-09-07T16:05:00Z", "dwell": 10.5},
-        {"cam": "CAM_02", "lat": 28.6950, "lng": 77.1150, "ts": "2026-09-07T16:09:00Z", "dwell": 18.2},
-        {"cam": "CAM_03", "lat": 28.6823, "lng": 77.1325, "ts": "2026-09-07T16:14:00Z", "dwell": 12.8},
-        {"cam": "CAM_04", "lat": 28.6665, "lng": 77.1516, "ts": "2026-09-07T16:19:00Z", "dwell": 22.1},
-        {"cam": "CAM_05", "lat": 28.6519, "lng": 77.1672, "ts": "2026-09-07T16:24:00Z", "dwell": 15.4},
+        {"cam": "CAM_01", "lat": 28.7041, "lng": 77.1025, "minutes": 0, "dwell": 10.5},
+        {"cam": "CAM_02", "lat": 28.6950, "lng": 77.1150, "minutes": 4, "dwell": 18.2},
+        {"cam": "CAM_03", "lat": 28.6823, "lng": 77.1325, "minutes": 9, "dwell": 12.8},
+        {"cam": "CAM_04", "lat": 28.6665, "lng": 77.1516, "minutes": 14, "dwell": 22.1},
+        {"cam": "CAM_05", "lat": 28.6519, "lng": 77.1672, "minutes": 19, "dwell": 15.4},
     ]
+    for step in target_route:
+        step["ts"] = journey_start + timedelta(minutes=step["minutes"])
+    veh_target.first_seen_at = target_route[0]["ts"]
+    veh_target.last_seen_at = target_route[-1]["ts"]
+    veh_target.last_camera_id = target_route[-1]["cam"]
 
     for i, step in enumerate(target_route):
-        ts = datetime.fromisoformat(step["ts"].replace('Z', '+00:00'))
+        ts = step["ts"]
         
         # Add 1 Detection per trajectory point
         det = Detection(
@@ -192,7 +199,7 @@ async def seed_demo_data(session):
         
         if i > 0:
             prev_step = target_route[i-1]
-            prev_ts = datetime.fromisoformat(prev_step["ts"].replace('Z', '+00:00'))
+            prev_ts = prev_step["ts"]
             dist = haversine_distance(prev_step["lat"], prev_step["lng"], step["lat"], step["lng"])
             travel_time_hours = (ts - prev_ts).total_seconds() / 3600.0
             speed = dist / travel_time_hours if travel_time_hours > 0 else 0
@@ -260,14 +267,16 @@ async def seed_demo_data(session):
                 ocr_conf = random.uniform(0.45, 0.69)
                 
                 # LOW OCR ALERT
+                # Severities follow app/services/alerts.py and trajectory.py.
                 alert = Alert(
                     id=f"alert_demo_{alert_counter}",
                     vehicle_id=veh.id,
                     camera_id=cam_id,
                     type="LOW_OCR_CONFIDENCE",
-                    severity="warning",
+                    severity="LOW" if ocr_conf >= 0.5 else "MEDIUM",
                     message=f"Low OCR confidence ({ocr_conf:.2f}) for plate {ocr_text}",
-                    source="demo"
+                    source="demo",
+                    created_at=ts,
                 )
                 session.add(alert)
                 alert_counter += 1
@@ -332,28 +341,20 @@ async def seed_demo_data(session):
                         vehicle_id=veh.id,
                         camera_id=cam_id,
                         type="IMPOSSIBLE_TRANSITION",
-                        severity="critical",
-                        message=f"Impossible transition detected. Speed: {speed:.1f} km/h",
+                        severity="HIGH",
+                        message=f"Impossible transition detected: {speed:.1f} km/h between {prev_cam} and {cam_id}",
                         metadata_json={"from_camera": prev_cam, "to_camera": cam_id, "speed": speed, "distance": dist},
-                        source="demo"
+                        source="demo",
+                        created_at=ts,
                     )
                     session.add(alert)
                     alert_counter += 1
 
             prev_cam, prev_lat, prev_lng, prev_ts = cam_id, lat, lng, ts
+            veh.first_seen_at = min(veh.first_seen_at, ts)
+            veh.last_seen_at, veh.last_camera_id = ts, cam_id
 
-    # 5. Blacklist Alert
-    alert = Alert(
-        id=f"alert_demo_{alert_counter}",
-        vehicle_id="veh_demo_005",
-        camera_id="CAM_03",
-        type="BLACKLIST_MATCH",
-        severity="critical",
-        message="Blacklisted vehicle detected: " + vehicles_data[5].plate_number,
-        source="demo"
-    )
-    session.add(alert)
-    
+    # Watchlist matches are seeded by seed_demo_extras.py with the watchlist.
     await session.commit()
     print(f"Demo data seeded. Vehicles: {len(vehicles_data)}, Detections: {det_counter+5}, Trajectories: {traj_counter+5}")
 
