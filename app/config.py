@@ -1,6 +1,8 @@
 import os
 from pydantic_settings import BaseSettings
-from pydantic import Field
+from pydantic import Field, field_validator
+
+from app.database.url import normalize_database_url
 
 class Settings(BaseSettings):
     STREAM_HOSTS: list[str] = []
@@ -61,12 +63,30 @@ class Settings(BaseSettings):
     MIN_PLATE_CONFIDENCE: float = float(os.getenv("MIN_PLATE_CONFIDENCE", 0.25))
     MIN_OCR_CROP_WIDTH: int = int(os.getenv("MIN_OCR_CROP_WIDTH", 30))
     MIN_OCR_CROP_HEIGHT: int = int(os.getenv("MIN_OCR_CROP_HEIGHT", 15))
+
+    # Database connection limits. Without a connect timeout asyncpg waits 60 s
+    # per attempt on an unreachable host; a statement timeout stops one stuck
+    # query from holding a pooled connection forever.
+    DB_CONNECT_TIMEOUT_SECONDS: float = Field(default=10.0, gt=0)
+    DB_COMMAND_TIMEOUT_SECONDS: float = Field(default=60.0, gt=0)
+    DB_POOL_SIZE: int = Field(default=5, ge=1)
+    DB_MAX_OVERFLOW: int = Field(default=5, ge=0)
+    # Recycle before managed hosts (Neon, PgBouncer) drop idle connections.
+    DB_POOL_RECYCLE_SECONDS: int = Field(default=300, ge=-1)
     
+    @field_validator('DATABASE_URL')
+    @classmethod
+    def _normalize_database_url(cls, value: str) -> str:
+        # Accept Neon/Heroku style URLs (postgres://, sslmode=, channel_binding=).
+        return normalize_database_url(value)
+
     class Config:
         env_file = ".env"
         # Ignore unknown keys rather than failing to construct Settings. Every
         # developer keeps their own .env and keys outlive the code that read
         # them; without this, one stale line stops the service from starting.
         extra = "ignore"
+        # Run validators (e.g. DATABASE_URL normalisation) on defaults too.
+        validate_default = True
 
 settings = Settings()
